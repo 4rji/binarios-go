@@ -71,6 +71,22 @@ type Unlocked struct {
 	Snapshot  Snapshot
 }
 
+// Zero clears the master key and every decrypted file body held by the
+// unlocked vault. Call it once the contents have been handed to a session.
+func (u *Unlocked) Zero() {
+	if u == nil {
+		return
+	}
+	zero(u.MasterKey)
+	zeroSnapshot(u.Snapshot)
+}
+
+func zeroSnapshot(snapshot Snapshot) {
+	for i := range snapshot.Entries {
+		zero(snapshot.Entries[i].Data)
+	}
+}
+
 func Create(root, name, password, nukePassword string, params KDFParams) (VaultInfo, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 64 || strings.ContainsAny(name, "\x00\r\n") {
@@ -525,11 +541,61 @@ func replaceContainer(containerPath string, header Header, ciphertext []byte) er
 	if err := tmp.Close(); err != nil {
 		return err
 	}
+	// Keep a handle on the container that is about to be superseded. Rename
+	// only unlinks it; without an explicit overwrite its blocks, including the
+	// wrapped master key, would stay in free space where Wipe cannot reach.
+	superseded, supersededSize, _ := openForScrub(containerPath)
 	if err := os.Rename(tmpPath, containerPath); err != nil {
+		if superseded != nil {
+			_ = superseded.Close()
+		}
 		return err
 	}
 	cleanup = false
-	return syncDir(parent)
+	syncErr := syncDir(parent)
+	var scrubErr error
+	if superseded != nil {
+		scrubErr = scrubOpenFile(superseded, supersededSize)
+		if scrubErr != nil {
+			scrubErr = fmt.Errorf("scrub superseded container: %w", scrubErr)
+		}
+	}
+	return errors.Join(syncErr, scrubErr)
+}
+
+// openForScrub opens an existing regular file for in-place overwriting and
+// verifies that the opened file is the one that was inspected.
+func openForScrub(target string) (*os.File, int64, error) {
+	before, err := os.Lstat(target)
+	if err != nil {
+		return nil, 0, err
+	}
+	if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() {
+		return nil, 0, ErrInvalidVault
+	}
+	f, err := os.OpenFile(target, os.O_RDWR, 0)
+	if err != nil {
+		return nil, 0, err
+	}
+	after, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, 0, err
+	}
+	if !after.Mode().IsRegular() || !os.SameFile(before, after) {
+		_ = f.Close()
+		return nil, 0, ErrInvalidVault
+	}
+	return f, after.Size(), nil
+}
+
+// scrubOpenFile overwrites the whole file with random data, flushes it, and
+// closes the handle.
+func scrubOpenFile(f *os.File, size int64) error {
+	overwriteErr := overwriteRange(f, 0, size, randomFill, nil)
+	syncErr := f.Sync()
+	closeErr := f.Close()
+	return errors.Join(overwriteErr, syncErr, closeErr)
 }
 
 func marshalContainer(header Header, ciphertext []byte) ([]byte, error) {
@@ -576,7 +642,9 @@ func openRegular(target string) (*os.File, os.FileInfo, error) {
 }
 
 func deriveKey(password string, salt []byte, params KDFParams) []byte {
-	return argon2.IDKey([]byte(password), salt, params.Time, params.MemoryKiB, params.Threads, 32)
+	passwordBytes := []byte(password)
+	defer zero(passwordBytes)
+	return argon2.IDKey(passwordBytes, salt, params.Time, params.MemoryKiB, params.Threads, 32)
 }
 
 func seal(key, plaintext, associatedData []byte) ([]byte, []byte, error) {

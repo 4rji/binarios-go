@@ -343,3 +343,123 @@ func (r *gatedReader) Read(buffer []byte) (int, error) {
 	r.data = r.data[n:]
 	return n, nil
 }
+
+func TestSaveScrubsSupersededContainer(t *testing.T) {
+	root := t.TempDir()
+	info, err := Create(root, "Scrub", "correct horse", "burn after reading", testKDF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	containerPath, err := FindPath(root, info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.ReadFile(containerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// This handle keeps the superseded inode readable after the rename.
+	superseded, err := os.Open(containerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer superseded.Close()
+	unlocked, err := Authenticate(containerPath, "correct horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlocked.Zero()
+	if err := SaveSnapshot(containerPath, unlocked.Header, unlocked.MasterKey, unlocked.Snapshot); err != nil {
+		t.Fatal(err)
+	}
+	leftover, err := io.ReadAll(superseded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(leftover) != len(original) {
+		t.Fatalf("superseded size changed: %d != %d", len(leftover), len(original))
+	}
+	if bytes.HasPrefix(leftover, []byte(fileMagic)) || bytes.Contains(leftover, []byte(unlocked.Header.WrappedMasterKey)) {
+		t.Fatal("superseded container still holds the header and wrapped key")
+	}
+	reopened, err := Authenticate(containerPath, "correct horse")
+	if err != nil {
+		t.Fatalf("current container unreadable after scrub: %v", err)
+	}
+	reopened.Zero()
+}
+
+func TestWipeScrubsLeftoverCopiesOfSameVaultOnly(t *testing.T) {
+	root := t.TempDir()
+	target, err := Create(root, "Target", "correct horse", "burn after reading", testKDF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := Create(root, "Other", "correct horse", "burn after reading", testKDF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetPath := filepath.Join(root, target.ID+".nukevol")
+	otherPath := filepath.Join(root, other.ID+".nukevol")
+	copyFile := func(from, to string) {
+		t.Helper()
+		data, err := os.ReadFile(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(to, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sameSave := filepath.Join(root, ".nukevol-111.tmp")
+	sameImport := filepath.Join(root, ".import-222.tmp")
+	otherSave := filepath.Join(root, ".nukevol-333.tmp")
+	copyFile(targetPath, sameSave)
+	copyFile(targetPath, sameImport)
+	copyFile(otherPath, otherSave)
+
+	if err := Wipe(targetPath, root, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{targetPath, sameSave, sameImport} {
+		if _, err := os.Lstat(gone); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s survived the wipe: %v", filepath.Base(gone), err)
+		}
+	}
+	for _, kept := range []string{otherPath, otherSave} {
+		if _, err := ReadInfo(kept); err != nil {
+			t.Fatalf("%s of another vault was damaged: %v", filepath.Base(kept), err)
+		}
+	}
+}
+
+func TestDestroyScrubsDecryptedFilesInMemory(t *testing.T) {
+	root := t.TempDir()
+	info, err := Create(root, "Memory", "correct horse", "burn after reading", testKDF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	containerPath, err := FindPath(root, info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlocked, err := Authenticate(containerPath, "correct horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := StartSession(containerPath, unlocked, nil)
+	if err != nil {
+		t.Skipf("loopback listener unavailable: %v", err)
+	}
+	unlocked.Zero()
+	if err := session.Destroy(); err != nil {
+		t.Fatal(err)
+	}
+	remaining, err := CaptureFS(context.Background(), session.fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining.Entries) != 0 {
+		t.Fatalf("decrypted entries survived destruction: %d", len(remaining.Entries))
+	}
+}

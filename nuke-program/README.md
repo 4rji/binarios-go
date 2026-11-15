@@ -23,6 +23,15 @@ The Nuke sequence:
 4. Overwrites the complete container with zeros.
 5. Flushes writes and deletes the container.
 
+Supporting measures keep stray copies out of reach of that sequence:
+
+- every save overwrites the superseded container with random data after the new one is in place, so earlier copies of the wrapped key are not left in freed blocks;
+- right after the key slots are destroyed, the wipe also overwrites and deletes `.nukevol-*.tmp` and `.import-*.tmp` leftovers that carry the same vault ID (interrupted saves or imports); files of other vaults are never touched;
+- if the wipe fails after the key slots are gone, the remaining file is deleted instead of being left behind as an unrecognisable orphan; and
+- destruction zeroes the decrypted in-memory file tree, not only the master key.
+
+The persisted attempt counter is plain local state: deleting `challenges/<id>.json` or moving the clock back while the app is closed resets the challenge.
+
 After a successful unlock, the UI also offers **Destroy Vault**. It opens an in-app warning with separate **Cancel** and **Confirm Destroy** buttons before starting the same Nuke sequence. The backend refuses manual destruction unless that vault is currently unlocked. Destruction closes the WebDAV server without saving an unfinished upload, so a stalled Finder copy cannot hold the wipe open.
 
 **Lock & Exit** unmounts the decrypted view, closes the local WebDAV session, clears the in-memory runtime state, and then quits NukeVault. It does not return to the unlock screen or start a new challenge countdown.

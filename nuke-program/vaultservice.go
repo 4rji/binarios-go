@@ -287,7 +287,8 @@ func (s *VaultService) SubmitPassword(id, password string) (UnlockState, error) 
 	session, err := vault.StartSession(containerPath, unlocked, func(sessionErr error) {
 		s.emitEvent(VaultEvent{VaultID: id, Status: "error", Message: sessionErr.Error()})
 	})
-	clear(unlocked.MasterKey)
+	// The session holds its own copies of the key and the file tree.
+	unlocked.Zero()
 	if err != nil {
 		s.mu.Lock()
 		delete(s.runtime, id)

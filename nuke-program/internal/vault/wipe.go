@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type WipeProgress struct {
@@ -14,10 +15,16 @@ type WipeProgress struct {
 	Percent float64 `json:"percent"`
 }
 
-func Wipe(containerPath, root string, progress func(WipeProgress)) error {
+func Wipe(containerPath, root string, progress func(WipeProgress)) (err error) {
 	validatedPath, err := validateWipeTarget(containerPath, root)
 	if err != nil {
 		return err
+	}
+	// The ID identifies interrupted-save and interrupted-import leftovers that
+	// carry the same wrapped keys. It must be read before the header is gone.
+	vaultID := ""
+	if header, _, headerErr := readContainer(validatedPath, false); headerErr == nil {
+		vaultID = header.ID
 	}
 	before, err := os.Lstat(validatedPath)
 	if err != nil {
@@ -44,6 +51,17 @@ func Wipe(containerPath, root string, progress func(WipeProgress)) error {
 	if size <= int64(len(fileMagic)+4) {
 		return ErrInvalidVault
 	}
+	keysDestroyed := false
+	defer func() {
+		// Once the header is overwritten the file no longer validates as a
+		// container, so a later retry could never delete it. Remove it now.
+		if err == nil || !keysDestroyed {
+			return
+		}
+		if current, statErr := os.Lstat(validatedPath); statErr == nil && os.SameFile(after, current) {
+			_ = os.Remove(validatedPath)
+		}
+	}()
 
 	if progress != nil {
 		progress(WipeProgress{Phase: "destroying-keys", Percent: 0})
@@ -55,6 +73,8 @@ func Wipe(containerPath, root string, progress func(WipeProgress)) error {
 	if err := f.Sync(); err != nil {
 		return err
 	}
+	keysDestroyed = true
+	leftoverErr := scrubLeftovers(filepath.Dir(validatedPath), vaultID)
 	if progress != nil {
 		progress(WipeProgress{Phase: "destroying-keys", Percent: 100})
 	}
@@ -89,10 +109,49 @@ func Wipe(containerPath, root string, progress func(WipeProgress)) error {
 	if err := syncDir(filepath.Dir(validatedPath)); err != nil {
 		return err
 	}
+	if leftoverErr != nil {
+		return fmt.Errorf("destroy leftover container copies: %w", leftoverErr)
+	}
 	if progress != nil {
 		progress(WipeProgress{Phase: "deleted", Percent: 100})
 	}
 	return nil
+}
+
+// scrubLeftovers overwrites and deletes temporary files left in the managed
+// directory by an interrupted save or import of the vault being destroyed.
+// Only files whose header carries the same vault ID are touched, so an
+// in-progress save of another vault is never disturbed.
+func scrubLeftovers(dir, vaultID string) error {
+	if vaultID == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var result error
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.Type().IsRegular() || !strings.HasSuffix(name, ".tmp") {
+			continue
+		}
+		if !strings.HasPrefix(name, ".nukevol-") && !strings.HasPrefix(name, ".import-") {
+			continue
+		}
+		leftover := filepath.Join(dir, name)
+		header, _, err := readContainer(leftover, false)
+		if err != nil || header.ID != vaultID {
+			continue
+		}
+		f, size, err := openForScrub(leftover)
+		if err != nil {
+			result = errors.Join(result, err)
+			continue
+		}
+		result = errors.Join(result, scrubOpenFile(f, size), os.Remove(leftover))
+	}
+	return errors.Join(result, syncDir(dir))
 }
 
 func validateWipeTarget(containerPath, root string) (string, error) {

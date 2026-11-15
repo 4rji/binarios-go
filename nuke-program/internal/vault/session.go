@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"path"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -127,7 +129,50 @@ func (s *Session) Destroy() error {
 	zero(s.masterKey)
 	s.masterKey = nil
 	s.mu.Unlock()
+	// Best effort: the decrypted files must not outlive the key in memory.
+	scrubMemoryFS(s.fs)
 	return closeErr
+}
+
+// scrubMemoryFS overwrites every decrypted file body in place with zeros and
+// then drops the tree. Errors are ignored: this runs during destruction and
+// must never block or abort it.
+func scrubMemoryFS(fs webdav.FileSystem) {
+	ctx := context.Background()
+	zeros := make([]byte, 1<<20)
+	var walk func(string)
+	walk = func(dir string) {
+		f, err := fs.OpenFile(ctx, dir, os.O_RDONLY, 0)
+		if err != nil {
+			return
+		}
+		children, _ := f.Readdir(-1)
+		_ = f.Close()
+		for _, child := range children {
+			childPath := path.Join(dir, child.Name())
+			if child.IsDir() {
+				walk(childPath)
+				continue
+			}
+			file, err := fs.OpenFile(ctx, childPath, os.O_WRONLY, 0)
+			if err != nil {
+				continue
+			}
+			for remaining := child.Size(); remaining > 0; {
+				chunk := min(int64(len(zeros)), remaining)
+				n, err := file.Write(zeros[:chunk])
+				remaining -= int64(n)
+				if err != nil || n == 0 {
+					break
+				}
+			}
+			_ = file.Close()
+		}
+		for _, child := range children {
+			_ = fs.RemoveAll(ctx, path.Join(dir, child.Name()))
+		}
+	}
+	walk("/")
 }
 
 func (s *Session) wrapDAV(next http.Handler) http.Handler {
@@ -172,6 +217,8 @@ func (s *Session) saveLocked() error {
 	if err != nil {
 		return err
 	}
+	// The captured snapshot is a second plaintext copy of every file.
+	defer zeroSnapshot(snapshot)
 	return SaveSnapshot(s.containerPath, s.header, s.masterKey, snapshot)
 }
 
