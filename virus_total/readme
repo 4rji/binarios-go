@@ -1,3 +1,10 @@
-solo usar main3
-los otros suben el peso del binario a 5mb
+The unified CLI reads the VirusTotal key from VT_API_KEY.
+
+vt_ip_check [-mode vt|geo|curl] <IP or .txt file>
+
+vt (default) queries VirusTotal using Go's HTTP client.
+geo also sends the IP to ip-api.com over plain HTTP for city and country.
+curl queries VirusTotal using the installed curl executable.
+All modes accept IPv4, IPv6, or a text file with one IP per line.
+Batch requests have a 15-second pause between lookups.
 

@@ -1,0 +1,20 @@
+LIST SCAN #1 @ 2026-11-27 20:07:38 (darwin) items=19
+  1) Codex (Aperitif) [TCP] PID=3446 Src=usr User=simba Remote=35.190.80.1:443
+  2) Codex (Aperitif) [TCP] PID=3527 Src=usr User=simba Remote=172.64.155.209:443
+  3) GitHub Desktop Helper [TCP] PID=32708 Src=usr User=simba Remote=140.82.112.26:443
+  4) Microsoft Word [TCP] PID=9566 Src=unk User=simba Remote=23.103.230.21:443
+  5) Safari [UDP] PID=9767 Src=sys User=simba Remote=17.253.12.45:123
+  6) claude.exe [TCP] PID=8268 Src=usr User=simba Remote=160.79.104.10:443
+  7) codex [TCP] PID=3544 Src=usr User=simba Remote=104.18.32.47:443
+  8) codex [TCP] PID=3666 Src=usr User=simba Remote=104.18.32.47:443
+  9) codex [TCP] PID=18502 Src=home User=simba Remote=104.18.32.47:443
+  10) go [TCP] PID=18071 Src=usr User=simba Remote=192.178.128.141:443
+  11) homed [UDP] PID=794 Src=sys User=simba Remote=*:52354
+  12) identityservicesd [TCP] PID=688 Src=sys User=simba Remote=fe80:16::ed73:227f:9d97:9937:1042
+  13) launchd [UDP] PID=1 Src=sys User=root Remote=*:138
+  14) logioptionsplus_agent [UDP] PID=869 Src=unk User=simba Remote=*:59870
+  15) mDNSResponder [UDP] PID=451 Src=sys User=_mdnsresponder Remote=*:5353
+  16) netbiosd [UDP] PID=14242 Src=sys User=_netbios Remote=*:137
+  17) replicatord [UDP] PID=11652 Src=sys User=simba Remote=*:52521
+  18) ssh [TCP] PID=94627 Src=sys User=simba Remote=10.0.4.219:22
+  19) syslogd [UDP] PID=377 Src=sys User=root Remote=*:64657
