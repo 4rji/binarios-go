@@ -1,4 +1,4 @@
-module network_scan_report
+module nmapx
 
 go 1.19
 

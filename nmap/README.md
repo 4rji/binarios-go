@@ -66,15 +66,15 @@ sudo go run . <CIDR>  # This may not work in all cases
 
 ### Method 3: Compile and run as a binary
 
-To compile the scanner:
+Build the current scanner from this module directory. Go names the executable `nmapx` by default.
 ```sh
-go build -o nmapx nmapx.go utils.go ui.go monitor.go scanner.go report.go
+go build .
 sudo ./nmapx <CIDR>
 ```
 
-For the full UI version:
+To build the legacy full UI as `nmapx`:
 ```sh
-go build -o nmapx nmap-full.go utils.go ui.go monitor.go scanner.go report.go
+go build -o nmapx ./old-files/nmap-full.go
 sudo ./nmapx <CIDR>
 ```
 
