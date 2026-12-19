@@ -1,0 +1,60 @@
+╭─ SITE ────────┬──────────────────────────────────────────────────────────────────────────────────╮
+│ URL           │ https://portal.airsend.us/                                                       │
+│ Status        │ 200 OK                                                                           │
+│ Title         │ IIS Windows Server                                                               │
+│ Protocol      │ HTTP/2                                                                           │
+│ Connected to  │ 73.37.213.50:443                                                                 │
+│ Addresses     │ 73.37.213.50                                                                     │
+│ Reverse DNS   │ c-73-37-213-50.hsd1.mn.comcast.net                                               │
+│ Response time │ 505ms                                                                            │
+╰───────────────┴──────────────────────────────────────────────────────────────────────────────────╯
+╭─ IDENTIFICATION ────────────────┬────────────────────────────────────────────────────────────────╮
+│ Web server │ Microsoft IIS 10.0 │ Server: Microsoft-IIS/10.0                                     │
+│            │                    │ HTML: <title>IIS Windows Server</title>                        │
+│            │                    │ HTML: <title>IIS 10.0 Detailed Error (error page)              │
+│ Framework  │ ASP.NET 4.0.30319  │ X-Aspnet-Version: 4.0.30319                                    │
+│            │                    │ X-Powered-By: ASP.NET                                          │
+│ Proxy      │ Caddy              │ Via: 1.0 Caddy                                                 │
+╰────────────┴────────────────────┴────────────────────────────────────────────────────────────────╯
+╭─ WARNINGS ───────────────────────────────────────────────────────────────────────────────────────╮
+│ ! │ "Via: 1.0 Caddy" means the server behind Caddy answered with HTTP/1.0, but Microsoft IIS     │
+│   │ 10.0 answers with HTTP/1.1. The Server header may be fake.                                   │
+╰───┴──────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ RESPONSE HEADERS (7, ● identifies the site) ────────────────────────────────────────────────────╮
+│   Content-Length   │ 558                                                                         │
+│   Content-Type     │ text/html                                                                   │
+│   Date             │ Wed, 16 Dec 2026 04:40:19 GMT                                               │
+│ ● Server           │ Microsoft-IIS/10.0                                                          │
+│ ● Via              │ 1.0 Caddy                                                                   │
+│ ● X-Aspnet-Version │ 4.0.30319                                                                   │
+│ ● X-Powered-By     │ ASP.NET                                                                     │
+╰────────────────────┴─────────────────────────────────────────────────────────────────────────────╯
+╭─ TLS CERTIFICATE ────────────────────────────────────────────────────────────────────────────────╮
+│ Version      │ TLS 1.3                                                                           │
+│ Cipher       │ TLS_CHACHA20_POLY1305_SHA256                                                      │
+│ Key exchange │ X25519MLKEM768                                                                    │
+│ ALPN         │ h2                                                                                │
+│ Subject      │ CN=portal.airsend.us                                                              │
+│ Issuer       │ CN=YE2,O=Let's Encrypt,C=US                                                       │
+│ Names        │ portal.airsend.us                                                                 │
+│ Valid        │ 2026-12-11 to 2027-03-11 (84 days left)                                           │
+│ Trust        │ valid for portal.airsend.us                                                       │
+│ SHA-256      │ 07033f731deafb319174e5829e5f70a0d4206815126a790f0f19faa8329a2a46                  │
+╰──────────────┴───────────────────────────────────────────────────────────────────────────────────╯
+╭─ PAGE ───────────────────────────────────────────────────────────────────────────────────────────╮
+│ Size │ 558 bytes                                                                                 │
+╰──────┴───────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ OTHER RESPONSES ────────────────────────────────────────────────────────────────────────────────╮
+│ Port 80      │ http://portal.airsend.us/                                                         │
+│              │ 200 OK                                                                            │
+│              │ Server: Microsoft-IIS/10.0                                                        │
+│              │ Title: IIS Windows Server                                                         │
+│ Unknown path │ https://portal.airsend.us/webid-l2pv6sgsjz                                        │
+│              │ 404 Not Found                                                                     │
+│              │ Server: Microsoft-IIS/10.0                                                        │
+│              │ Title: IIS 10.0 Detailed Error - 404.0 - Not Found                                │
+│ Favicon      │ https://portal.airsend.us/favicon.ico                                             │
+│              │ 404 Not Found                                                                     │
+│              │ Server: Microsoft-IIS/10.0                                                        │
+│              │ Title: IIS 10.0 Detailed Error - 404.0 - Not Found                                │
+╰──────────────┴───────────────────────────────────────────────────────────────────────────────────╯

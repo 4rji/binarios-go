@@ -1,0 +1,9 @@
+/webid
+# Reports saved with -d are named after the host and land in the current
+# directory. Keep only the sources here; examples/ holds the ones worth keeping.
+/*
+!/*.go
+!/go.mod
+!/README.md
+!/.gitignore
+!/examples/
