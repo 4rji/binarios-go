@@ -1,0 +1,4 @@
+/portmon
+*_scan.log
+*_scan.json
+.portmon-*

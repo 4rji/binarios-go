@@ -1,0 +1,20 @@
+[Unit]
+Description=Portmon local TCP and UDP history (UTC)
+DefaultDependencies=no
+After=local-fs.target
+Before=basic.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=simple
+ExecStart=/opt/4rji/bin/portmon local -e 1s
+DynamicUser=yes
+StateDirectory=portmon
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/portmon
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=multi-user.target
