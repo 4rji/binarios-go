@@ -71,10 +71,11 @@ func run(ctx context.Context, o options) error {
 	local := localHosts()
 	remotes := make(map[string]*remote)
 	var cfg *ssh.ClientConfig
-	var tcp *tcpMonitor
+	var checks *networkMonitor
+	var hasUDP bool
 	for _, host := range hosts {
 		ip, _ := netip.ParseAddr(host)
-		if len(o.tcpPorts) > 0 && ip.IsValid() {
+		if len(o.ports) > 0 && ip.IsValid() {
 			// -p también permite comprobar una IP de la propia máquina.
 			delete(local, host)
 		} else if ip.IsLoopback() {
@@ -87,9 +88,10 @@ func run(ctx context.Context, o options) error {
 			continue
 		}
 		if !o.useSSH {
-			if tcp == nil {
-				tcp = newTCPMonitor(o.tcpPorts)
+			if checks == nil {
+				checks = newNetworkMonitor(o.ports)
 			}
+			hasUDP = hasUDP || monitorUDP(host)
 			continue
 		}
 		if cfg == nil {
@@ -120,17 +122,21 @@ func run(ctx context.Context, o options) error {
 	defer db.log.Close()
 	status, output := colors(useColor(os.Stderr)), colors(useColor(os.Stdout))
 	fmt.Fprintf(os.Stderr, "%sportmon%s · %d equipo(s) · UTC · %s · %s\n", status.cyan, status.reset, len(hosts), db.log.Name(), db.path)
-	if tcp != nil {
+	if checks != nil {
 		unit := "puertos"
-		if len(tcp.ports) == 1 {
+		if len(checks.ports) == 1 {
 			unit = "puerto"
 		}
-		fmt.Fprintf(os.Stderr, "TCP · %s%d%s %s por equipo\n", status.cyan, len(tcp.ports), status.reset, unit)
+		protocols := "TCP"
+		if hasUDP {
+			protocols += " + UDP en IP privadas y loopback"
+		}
+		fmt.Fprintf(os.Stderr, "%s · %s%d%s %s por equipo\n", protocols, status.cyan, len(checks.ports), status.reset, unit)
 		// Una ronda completa tarda varios minutos. En terminal, anunciar los
 		// puertos que aceptan la conexión sin esperar al resumen definitivo.
-		if len(tcp.ports) == tcpPortCount && term.IsTerminal(int(os.Stderr.Fd())) {
-			tcp.onOpen = func(host, port string) {
-				fmt.Fprintf(os.Stderr, "%s%s%s · TCP abierto · %s%s%s\n", status.cyan, host, status.reset, status.green, port, status.reset)
+		if len(checks.ports) == portCount && term.IsTerminal(int(os.Stderr.Fd())) {
+			checks.onOpen = func(host, protocol, port string) {
+				fmt.Fprintf(os.Stderr, "%s%s%s · %s abierto · %s%s%s\n", status.cyan, host, status.reset, protocol, status.green, port, status.reset)
 			}
 		}
 	}
@@ -159,7 +165,7 @@ func run(ctx context.Context, o options) error {
 					return s, err
 				}
 			} else if !local[host] {
-				read = func() (sample, error) { return tcp.read(ctx, host) }
+				read = func() (sample, error) { return checks.read(ctx, host) }
 			}
 			watch(ctx, host, o, read, updates)
 		}()
@@ -176,12 +182,12 @@ func run(ctx context.Context, o options) error {
 		if h.FailedAt != nil && (o.once || errors.Is(item.err, errPasswordAuth)) {
 			failures++
 		}
-		if tcp != nil && !local[item.host] {
+		if checks != nil && !local[item.host] {
 			var summary string
 			if item.err != nil {
-				summary = output.red + item.host + " · sin respuesta TCP" + output.reset
+				summary = output.red + item.host + " · sin respuesta concluyente" + output.reset
 			} else {
-				summary = output.tcpLine(item.host, tcp.summary(item.data.TCP))
+				summary = output.networkLine(item.host, checks.summary(item.data.TCP), checks.summary(item.data.UDP))
 			}
 			if reported[item.host] != summary {
 				fmt.Println(summary)

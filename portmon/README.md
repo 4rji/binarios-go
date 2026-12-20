@@ -1,6 +1,6 @@
 # portmon
 
-Registra los cambios de puertos. Por defecto comprueba los **65 535 puertos TCP** de cada IP remota. En Linux también puede leer los sockets TCP y UDP y medir cambios desde el arranque, en la máquina local o por SSH.
+Registra los cambios de puertos. En las IP privadas del laboratorio comprueba los **65 535 puertos TCP y UDP** sin iniciar sesión. En otras IP remotas usa TCP. En Linux también puede leer los sockets TCP y UDP y medir cambios desde el arranque, en la máquina local o por SSH.
 
 ### Uso
 
@@ -8,7 +8,7 @@ Registra los cambios de puertos. Por defecto comprueba los **65 535 puertos TCP*
 ./portmon ~/ips-lab
 ./portmon ~/ips-lab -o
 ./portmon acceso.log -l
-./portmon ~/ips-lab -p 22,80,443
+./portmon ~/ips-lab -p 22,53,443 -o
 ./portmon acceso.log -p 443 -o
 ./portmon local -e 1s
 ./portmon 192.168.1.10 -u admin -w -o
@@ -24,7 +24,7 @@ Usá `./portmon -h` para mostrar la ayuda en inglés. En la terminal las IP se r
 | `./portmon ~/ips-lab -o` | Consulta una sola vez y termina. | Guarda el mismo JSON y los mismos eventos que el modo continuo. |
 | `./portmon ~/ips-lab -l` | Solo muestra los destinos, sin conectarse. | No escribe archivos. |
 
-En ambos modos de monitoreo, la siguiente ejecución retoma el estado de `ips-lab_scan.json`. Si nada cambió, la terminal muestra el resumen TCP y `ips-lab_scan.log` queda igual. Con `-o` el programa devuelve un código de error si falla algún equipo. Usá `-t` para indicar minutos o `-e` para intervalos como `1s` o `500ms`.
+En ambos modos de monitoreo, la siguiente ejecución retoma el estado de `ips-lab_scan.json`. Si nada cambió, la terminal muestra el resumen y `ips-lab_scan.log` queda igual. Con `-o` el programa devuelve un código de error si falla algún equipo. Usá `-t` para indicar minutos o `-e` para intervalos como `1s` o `500ms`.
 
 ### Archivos de texto
 
@@ -38,19 +38,22 @@ interfaz 192.0.2.15/24  # equipo de pruebas
 
 En este ejemplo encuentra `192.0.2.10`, `2001:db8::25` y `192.0.2.15`. El prefijo `/24` aporta una sola dirección. Los puertos escritos en el archivo se ignoran.
 
-### Comprobación TCP
+### Comprobación de red sin SSH
 
-Sin `-p` se comprueban todos los puertos TCP del 1 al 65535. Con `-p 22,443,8080` se comprueban solo esos tres. Se eliminan los duplicados y el resumen se ordena por número. Se conserva `-c` como alias de `-p` en modo TCP.
+Sin `-p` se comprueban los puertos del 1 al 65535. Con `-p 22,53,443` se comprueban solo esos tres números en ambos protocolos. Se eliminan los duplicados y el resumen se ordena por número. Se conserva `-c` como alias de `-p` fuera del modo SSH.
 
-Una ronda completa tarda unos **27 minutos** por grupo de hasta cinco equipos. Las conexiones se distribuyen a lo largo de la ronda y cada una tiene un límite de un segundo. El programa cierra la conexión sin enviar datos de aplicación ni iniciar sesión, incluso en el puerto 22. La terminal muestra los puertos abiertos a medida que se detectan durante una ronda completa. Al terminar la ronda de cada IP se guarda su estado y se muestra el resumen inicial o los cambios.
+Una ronda completa tarda unos **27 minutos** por grupo de hasta cinco equipos. Los dos protocolos se comprueban en la misma ronda. La terminal muestra los puertos abiertos a medida que se detectan. Al terminar la ronda de cada IP se guarda su estado y se muestra el resumen inicial o los cambios.
+
+- **TCP** abre y cierra la conexión sin enviar datos de aplicación.
+- **UDP** envía un datagrama vacío a cada puerto de las IP privadas (IPv4 privada e IPv6 ULA) y de loopback. Espera hasta un segundo y solo muestra el puerto si recibe una respuesta de esa IP y ese puerto. Un servicio que exige un mensaje específico puede estar activo y no aparecer.
 
 ```text
-192.0.2.10 · TCP abiertos · 22,443
+10.0.0.1 · TCP abiertos · 22,443 · UDP abiertos · 53
 ```
 
-La terminal enumera únicamente los puertos abiertos. Si la conexión es rechazada, se registra el cierre de un puerto que antes estaba abierto. Si vence la espera, se conserva el último estado conocido para comparar en la siguiente ronda. Si ningún puerto da una respuesta concluyente se muestra un error del equipo. El modo TCP usa la hora UTC del monitor.
+El JSON guarda `tcp` y `udp` por separado y admite historiales anteriores que solo tenían `tcp`. Un rechazo explícito permite registrar el cierre de un puerto que antes estaba abierto. Si vence la espera, el puerto queda en `unconfirmed` y se conserva el último estado conocido para la próxima comparación. Si ningún protocolo da una respuesta concluyente se muestra un error del equipo.
 
-El destino `local` y las IP de la propia máquina usan el inventario de Linux. Con `-p` también podés comprobar una IP propia por TCP. Al pasar de inventario a TCP o viceversa, la primera lectura válida inicia una nueva comparación en el mismo historial.
+El destino `local` y las IP de la propia máquina usan el inventario de Linux. Con `-p` también podés comprobar una IP propia por red. Al pasar de inventario a comprobación de red o viceversa, la primera lectura válida inicia una nueva comparación en el mismo historial.
 
 ## Cómo medir un reinicio
 
@@ -69,7 +72,7 @@ Si solo consultás por SSH, el primer inventario tras reiniciar llegará cuando 
 
 ## Inventario por SSH
 
-SSH se activa para las IP remotas únicamente al especificar `-u`, `-i`, `-w` o `-k`. En ese modo, `-p` indica un único puerto del servidor SSH y se rechaza `-c`. Por ejemplo, `-p 2222` por sí solo comprueba ese puerto TCP y `-u admin -p 2222` solicita el inventario por SSH.
+SSH se activa para las IP remotas únicamente al especificar `-u`, `-i`, `-w` o `-k`. En ese modo, `-p` indica un único puerto del servidor SSH y se rechaza `-c`. Por ejemplo, `-p 2222` por sí solo comprueba ese puerto por red y `-u admin -p 2222` solicita el inventario por SSH.
 
 El cliente usa `$USER` o `-u`, puerto 22 o `-p`, y verifica la identidad del servidor con `~/.ssh/known_hosts` o `-k`. Primero verificá la clave de cada IP por un canal de confianza. Para un puerto distinto de 22 la entrada usa el formato `[IP]:puerto`. Los errores `knownhosts: key mismatch` y `knownhosts: key is unknown` corresponden a la identidad del servidor y requieren revisarla incluso con `-w`.
 

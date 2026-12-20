@@ -31,12 +31,13 @@ type history struct {
 	End      float64            `json:"uptime_s,omitempty"`
 	LastOK   time.Time          `json:"last_ok_utc,omitzero"`
 	Since    map[string]opening `json:"opening_windows,omitzero"`
-	TCP      *tcpSnapshot       `json:"tcp,omitempty"`
+	TCP      *portSnapshot      `json:"tcp,omitempty"`
+	UDP      *portSnapshot      `json:"udp,omitempty"`
 	Failure  string             `json:"error,omitempty"`
 	FailedAt *time.Time         `json:"error_since_utc,omitempty"`
 }
 
-// Por TCP solo se conoce la hora UTC de la observación. Los inventarios de
+// Por red solo se conoce la hora UTC de la observación. Los inventarios de
 // /proc también permiten calcular ventanas relativas al arranque del equipo.
 func (h *history) update(o observation) string {
 	var out strings.Builder
@@ -47,7 +48,8 @@ func (h *history) update(o observation) string {
 		out.WriteByte('\n')
 	}
 	s := o.data
-	if o.err == nil && s.TCP == nil && s.Boot == h.Boot && s.End < h.End {
+	network := s.TCP != nil || s.UDP != nil
+	if o.err == nil && !network && s.Boot == h.Boot && s.End < h.End {
 		o.err = fmt.Errorf("el tiempo activo retrocedió sin cambiar el arranque")
 	}
 	if o.err != nil {
@@ -61,7 +63,7 @@ func (h *history) update(o observation) string {
 		}
 		return out.String()
 	}
-	if (s.TCP != nil) != (h.TCP != nil) {
+	if network != (h.TCP != nil || h.UDP != nil) {
 		// Un cambio de método requiere una nueva referencia, no un reinicio.
 		*h = history{}
 	}
@@ -70,8 +72,12 @@ func (h *history) update(o observation) string {
 		h.FailedAt = nil
 		h.Failure = ""
 	}
-	if s.TCP != nil {
-		h.updateTCP(o.host, s.TCP, event)
+	if network {
+		if h.TCP == nil && h.UDP == nil {
+			event("HOST BASELINE mode=network")
+		}
+		h.TCP = updatePorts(o.host, "TCP", h.TCP, s.TCP, event)
+		h.UDP = updatePorts(o.host, "UDP", h.UDP, s.UDP, event)
 		h.LastOK = at
 		return out.String()
 	}
@@ -121,11 +127,12 @@ func (h *history) update(o observation) string {
 	return out.String()
 }
 
-func (h *history) updateTCP(host string, s *tcpSnapshot, event func(string, ...any)) {
-	prev := h.TCP
+func updatePorts(host, protocol string, prev, s *portSnapshot, event func(string, ...any)) *portSnapshot {
+	if s == nil {
+		return nil
+	}
 	if prev == nil {
-		event("HOST BASELINE mode=tcp")
-		prev = &tcpSnapshot{}
+		prev = &portSnapshot{}
 	}
 	for _, port := range slices.Sorted(maps.Keys(s.Known)) {
 		open := s.Known[port]
@@ -139,15 +146,29 @@ func (h *history) updateTCP(host string, s *tcpSnapshot, event func(string, ...a
 		} else if !open {
 			kind = "CLOSED"
 		}
-		event("TCP %s %s", net.JoinHostPort(host, port), kind)
+		event("%s %s %s", protocol, net.JoinHostPort(host, port), kind)
 	}
 	// Conservar el último valor confirmado solo para puertos aún monitoreados.
-	h.TCP = &tcpSnapshot{Known: maps.Clone(s.Known), Unconfirmed: s.Unconfirmed}
+	next := &portSnapshot{Known: maps.Clone(s.Known), Unconfirmed: s.Unconfirmed}
 	for _, port := range s.Unconfirmed {
 		if open, ok := prev.Known[port]; ok {
-			h.TCP.Known[port] = open
+			next.Known[port] = open
 		}
 	}
+	return next
+}
+
+func (h *history) valid() bool {
+	if h == nil {
+		return false
+	}
+	if h.Boot != "" {
+		return h.Since != nil && h.TCP == nil && h.UDP == nil
+	}
+	if h.TCP == nil && h.UDP == nil {
+		return h.FailedAt != nil
+	}
+	return (h.TCP == nil || h.TCP.Known != nil) && (h.UDP == nil || h.UDP.Known != nil)
 }
 
 type store struct {
@@ -177,8 +198,7 @@ func openStore(prefix string) (*store, error) {
 			err = fmt.Errorf("estado nulo")
 		}
 		for host, h := range db.hosts {
-			if h == nil || (h.Boot != "" && (h.Since == nil || h.TCP != nil)) ||
-				(h.TCP != nil && h.TCP.Known == nil) || (h.Boot == "" && h.TCP == nil && h.FailedAt == nil) {
+			if !h.valid() {
 				err = fmt.Errorf("estado incompleto para %s", host)
 				break
 			}

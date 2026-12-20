@@ -25,17 +25,17 @@ func TestTCPByDefault(t *testing.T) {
 	}
 	for _, input := range []string{"-u admin ips.txt", "ips.txt -i key", "-k hosts ips.txt", "ips.txt -u admin -p 2222"} {
 		o, err := parseArgs(strings.Fields(input))
-		if err != nil || !o.useSSH || len(o.tcpPorts) != 0 {
+		if err != nil || !o.useSSH || len(o.ports) != 0 {
 			t.Fatalf("%q: %+v %v", input, o, err)
 		}
 	}
 	for _, flag := range []string{"-p", "-c"} {
 		o, err := parseArgs([]string{flag, "65535, 080,80,22", "ips-lab", "-o"})
-		if err != nil || o.useSSH || !slices.Equal(o.tcpPorts, []string{"22", "80", "65535"}) {
+		if err != nil || o.useSSH || !slices.Equal(o.ports, []string{"22", "80", "65535"}) {
 			t.Fatal(o, err)
 		}
 	}
-	if o, err := parseArgs([]string{"ips.txt", "-p", "22"}); err != nil || o.useSSH || !slices.Equal(o.tcpPorts, []string{"22"}) {
+	if o, err := parseArgs([]string{"ips.txt", "-p", "22"}); err != nil || o.useSSH || !slices.Equal(o.ports, []string{"22"}) {
 		t.Fatal(o, err)
 	}
 	for _, input := range []string{"ips.txt -p 0", "-p 65536 ips.txt", "ips.txt -p 1,,2", "ips.txt -p a", "-c 80 ips.txt -u admin", "-p 22 ips.txt -c 22", "ips.txt -u admin -p 22,80"} {
@@ -45,22 +45,28 @@ func TestTCPByDefault(t *testing.T) {
 	}
 }
 
-func TestAllTCPPorts(t *testing.T) {
+func TestAllNetworkPorts(t *testing.T) {
 	// Reloj virtual y conexiones simuladas, sin tráfico de red.
 	synctest.Test(t, func(t *testing.T) {
 		opts, err := parseArgs([]string{"ips-lab", "-o"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		m := newTCPMonitor(opts.tcpPorts)
-		seen := make([]atomic.Uint32, 65536)
+		m := newNetworkMonitor(opts.ports)
+		seenTCP := make([]atomic.Uint32, 65536)
+		seenUDP := make([]atomic.Uint32, 65536)
 		m.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
-			port, err := strconv.ParseUint(strings.TrimPrefix(address, "192.0.2.1:"), 10, 16)
-			if err != nil || port == 0 || network != "tcp" {
+			port, err := strconv.ParseUint(strings.TrimPrefix(address, "10.0.0.1:"), 10, 16)
+			if err != nil || port == 0 || (network != "tcp" && network != "udp") {
 				t.Errorf("destino inválido: %s %s", network, address)
 				return nil, syscall.ECONNREFUSED
 			}
-			seen[port].Add(1)
+			if network == "udp" {
+				seenUDP[port].Add(1)
+				time.Sleep(time.Second)
+				return nil, os.ErrDeadlineExceeded
+			}
+			seenTCP[port].Add(1)
 			switch port {
 			case 1, 10000, 65535:
 				conn, peer := net.Pipe()
@@ -73,23 +79,26 @@ func TestAllTCPPorts(t *testing.T) {
 			return nil, os.ErrDeadlineExceeded
 		}
 		start := time.Now()
-		s, err := m.read(t.Context(), "192.0.2.1")
+		s, err := m.read(t.Context(), "10.0.0.1")
 		if err != nil || time.Since(start) >= opts.interval {
 			t.Fatal(err, time.Since(start))
 		}
 		for port := 1; port <= 65535; port++ {
-			if calls := seen[port].Load(); calls != 1 {
-				t.Fatalf("puerto %d comprobado %d veces", port, calls)
+			if seenTCP[port].Load() != 1 || seenUDP[port].Load() != 1 {
+				t.Fatalf("puerto %d TCP=%d UDP=%d", port, seenTCP[port].Load(), seenUDP[port].Load())
 			}
 		}
 		if got := m.summary(s.TCP); got != "1,10000,65535" {
 			t.Fatal(got)
 		}
+		if m.summary(s.UDP) != "" || len(s.UDP.Unconfirmed) != 65535 {
+			t.Fatal("UDP sin respuesta debe quedar sin confirmar")
+		}
 	})
 }
 
 func TestTCPResponses(t *testing.T) {
-	m := newTCPMonitor([]string{"22", "80", "443"})
+	m := newNetworkMonitor([]string{"22", "80", "443"})
 	m.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
 		if network != "tcp" {
 			t.Error(network)
@@ -127,13 +136,19 @@ func TestTCPResponses(t *testing.T) {
 	}
 }
 
-func TestTCPDisplay(t *testing.T) {
-	plain := colors(false).tcpLine("192.0.2.1", "22,443")
-	colored := colors(true).tcpLine("192.0.2.1", "22,443")
+func TestNetworkDisplay(t *testing.T) {
+	plain := colors(false).networkLine("192.0.2.1", "22,443", "")
+	colored := colors(true).networkLine("192.0.2.1", "22,443", "")
 	if plain != "192.0.2.1 · TCP abiertos · 22,443" || !strings.Contains(colored, "\x1b[32m22,443\x1b[0m") {
 		t.Fatal(plain, colored)
 	}
-	if empty := colors(false).tcpLine("192.0.2.1", ""); !strings.Contains(empty, "ninguno confirmado") {
+	if both := colors(false).networkLine("10.0.0.1", "53,443", "53"); both != "10.0.0.1 · TCP abiertos · 53,443 · UDP abiertos · 53" {
+		t.Fatal(both)
+	}
+	if udp := colors(false).networkLine("10.0.0.1", "", "53"); udp != "10.0.0.1 · UDP abiertos · 53" {
+		t.Fatal(udp)
+	}
+	if empty := colors(false).networkLine("192.0.2.1", "", ""); !strings.Contains(empty, "ninguno confirmado") {
 		t.Fatal(empty)
 	}
 	t.Setenv("NO_COLOR", "1")
@@ -149,7 +164,7 @@ func TestTCPHistory(t *testing.T) {
 	}
 	inventory := sample{Boot: bootA, Start: 1, End: 2, Ports: map[string]bool{"UDP 0.0.0.0:53": true}}
 	record(inventory, nil)
-	ports := sample{TCP: &tcpSnapshot{Known: map[string]bool{"22": true, "80": false}}}
+	ports := sample{TCP: &portSnapshot{Known: map[string]bool{"22": true, "80": false}}}
 	out := record(ports, nil)
 	if !strings.Contains(out, "TCP 192.0.2.1:22 INITIAL") || strings.Contains(out, "uptime") ||
 		strings.Contains(out, "REBOOT") || strings.Contains(out, "CLOSED") || h.Boot != "" {
@@ -158,7 +173,7 @@ func TestTCPHistory(t *testing.T) {
 	if out = record(ports, nil); out != "" {
 		t.Fatal(out)
 	}
-	partial := sample{TCP: &tcpSnapshot{Known: map[string]bool{"80": true}, Unconfirmed: []string{"22"}}}
+	partial := sample{TCP: &portSnapshot{Known: map[string]bool{"80": true}, Unconfirmed: []string{"22"}}}
 	out = record(partial, nil)
 	if strings.Contains(out, "CLOSED") || !strings.Contains(out, ":80 OPENED") || !h.TCP.Known["22"] || partial.TCP.Known["22"] {
 		t.Fatal(out)
@@ -166,7 +181,7 @@ func TestTCPHistory(t *testing.T) {
 	if out = record(sample{}, os.ErrDeadlineExceeded); !strings.Contains(out, "HOST ERROR") || !h.TCP.Known["22"] {
 		t.Fatal(out)
 	}
-	out = record(sample{TCP: &tcpSnapshot{Known: map[string]bool{"22": false}}}, nil)
+	out = record(sample{TCP: &portSnapshot{Known: map[string]bool{"22": false}}}, nil)
 	if !strings.Contains(out, "RECOVERED") || !strings.Contains(out, ":22 CLOSED") || strings.Contains(out, ":80 CLOSED") {
 		t.Fatal(out)
 	}
@@ -222,7 +237,7 @@ func TestTCPFileLoopback(t *testing.T) {
 		}
 	}
 	display, err := os.ReadFile(out.Name())
-	want := strings.Repeat("127.0.0.1 · TCP abiertos · "+port+"\n", 2) + "127.0.0.1 · TCP abiertos · ninguno confirmado\n"
+	want := strings.Repeat("127.0.0.1 · TCP abiertos · "+port+"\n", 2) + "127.0.0.1 · abiertos · ninguno confirmado\n"
 	if err != nil || string(display) != want {
 		t.Fatalf("salida inesperada: %q %v", display, err)
 	}

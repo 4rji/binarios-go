@@ -16,7 +16,7 @@ type sample struct {
 	Boot       string
 	Start, End float64
 	Ports      map[string]bool
-	TCP        *tcpSnapshot
+	TCP, UDP   *portSnapshot
 }
 
 func uptime(line string) (float64, error) {

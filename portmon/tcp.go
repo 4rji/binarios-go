@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -12,34 +13,77 @@ import (
 	"time"
 )
 
-const tcpPortCount = 65535
+const (
+	portCount    = 65535
+	checkTimeout = time.Second
+)
 
-// Una conexión aceptada o rechazada confirma el estado del puerto. Un
-// timeout no permite distinguir un filtro de un equipo fuera de servicio.
-type tcpSnapshot struct {
+type portState byte
+
+const (
+	unknown portState = iota
+	open
+	closed
+)
+
+// El silencio, sobre todo en UDP, no confirma ni la apertura ni el cierre.
+type portSnapshot struct {
 	Known       map[string]bool `json:"last_known_open"`
 	Unconfirmed []string        `json:"unconfirmed,omitempty"`
 }
 
-type tcpMonitor struct {
+type networkMonitor struct {
 	ports  []string
 	slots  chan struct{}
 	dial   func(context.Context, string, string) (net.Conn, error)
-	onOpen func(host, port string)
+	onOpen func(host, protocol, port string)
 }
 
-func newTCPMonitor(ports []string) *tcpMonitor {
+func newNetworkMonitor(ports []string) *networkMonitor {
 	if len(ports) == 0 {
-		ports = make([]string, tcpPortCount)
+		ports = make([]string, portCount)
 		for i := range ports {
 			ports[i] = strconv.Itoa(i + 1)
 		}
 	}
-	dialer := &net.Dialer{Timeout: time.Second}
-	return &tcpMonitor{ports: ports, slots: make(chan struct{}, 5), dial: dialer.DialContext}
+	dialer := &net.Dialer{Timeout: checkTimeout}
+	return &networkMonitor{ports: ports, slots: make(chan struct{}, 5), dial: dialer.DialContext}
 }
 
-func (m *tcpMonitor) read(ctx context.Context, host string) (sample, error) {
+func monitorUDP(host string) bool {
+	ip, err := netip.ParseAddr(host)
+	return err == nil && (ip.IsPrivate() || ip.IsLoopback())
+}
+
+func (m *networkMonitor) check(ctx context.Context, network, address string) error {
+	conn, err := m.dial(ctx, network, address)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if network == "tcp" {
+		return nil
+	}
+
+	// En UDP, Dial solo fija el destino. Hace falta recibir un datagrama
+	// de ese mismo par, aunque su contenido también esté vacío.
+	if conn.LocalAddr().String() == conn.RemoteAddr().String() {
+		return errors.New("el socket UDP coincide con el destino")
+	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	if err := conn.SetDeadline(time.Now().Add(checkTimeout)); err != nil {
+		return err
+	}
+	if _, err := conn.Write([]byte{}); err != nil {
+		return err
+	}
+	var b [1]byte
+	_, err = conn.Read(b[:])
+	return err
+}
+
+func (m *networkMonitor) read(ctx context.Context, host string) (sample, error) {
 	// Repartir la carga durante el intervalo habitual de 30 minutos.
 	select {
 	case m.slots <- struct{}{}:
@@ -47,15 +91,29 @@ func (m *tcpMonitor) read(ctx context.Context, host string) (sample, error) {
 	case <-ctx.Done():
 		return sample{}, ctx.Err()
 	}
-	const (
-		unknown = iota
-		open
-		closed
-	)
-	states := make([]byte, len(m.ports))
+	tcp := make([]portState, len(m.ports))
+	var udp []portState
+	if monitorUDP(host) {
+		udp = make([]portState, len(m.ports))
+	}
 	var wg sync.WaitGroup
 	var first sync.Once
 	var firstErr error
+	check := func(network, port string) portState {
+		err := m.check(ctx, network, net.JoinHostPort(host, port))
+		switch {
+		case err == nil:
+			if m.onOpen != nil && ctx.Err() == nil {
+				m.onOpen(host, strings.ToUpper(network), port)
+			}
+			return open
+		case errors.Is(err, syscall.ECONNREFUSED):
+			return closed
+		default:
+			first.Do(func() { firstErr = err })
+			return unknown
+		}
+	}
 	pace := time.NewTicker(25 * time.Millisecond)
 	defer pace.Stop()
 	for i, port := range m.ports {
@@ -69,18 +127,9 @@ func (m *tcpMonitor) read(ctx context.Context, host string) (sample, error) {
 			break
 		}
 		wg.Go(func() {
-			conn, err := m.dial(ctx, "tcp", net.JoinHostPort(host, port))
-			switch {
-			case err == nil:
-				conn.Close()
-				states[i] = open
-				if m.onOpen != nil && ctx.Err() == nil {
-					m.onOpen(host, port)
-				}
-			case errors.Is(err, syscall.ECONNREFUSED):
-				states[i] = closed
-			default:
-				first.Do(func() { firstErr = err })
+			tcp[i] = check("tcp", port)
+			if udp != nil && ctx.Err() == nil {
+				udp[i] = check("udp", port)
 			}
 		})
 	}
@@ -88,8 +137,19 @@ func (m *tcpMonitor) read(ctx context.Context, host string) (sample, error) {
 	if err := ctx.Err(); err != nil {
 		return sample{}, err
 	}
-	// Mantener el orden numérico aunque las conexiones terminen en otro orden.
-	s := &tcpSnapshot{Known: make(map[string]bool)}
+	s := sample{TCP: m.snapshot(tcp), UDP: m.snapshot(udp)}
+	if len(s.TCP.Known) == 0 && (s.UDP == nil || len(s.UDP.Known) == 0) {
+		return sample{}, fmt.Errorf("ningún puerto respondió: %w", firstErr)
+	}
+	return s, nil
+}
+
+// Mantener el orden numérico aunque las conexiones terminen en otro orden.
+func (m *networkMonitor) snapshot(states []portState) *portSnapshot {
+	if states == nil {
+		return nil
+	}
+	s := &portSnapshot{Known: make(map[string]bool)}
 	for i, port := range m.ports {
 		if states[i] == unknown {
 			s.Unconfirmed = append(s.Unconfirmed, port)
@@ -97,13 +157,13 @@ func (m *tcpMonitor) read(ctx context.Context, host string) (sample, error) {
 			s.Known[port] = states[i] == open
 		}
 	}
-	if len(s.Known) == 0 {
-		return sample{}, fmt.Errorf("ningún puerto TCP respondió: %w", firstErr)
-	}
-	return sample{TCP: s}, nil
+	return s
 }
 
-func (m *tcpMonitor) summary(s *tcpSnapshot) string {
+func (m *networkMonitor) summary(s *portSnapshot) string {
+	if s == nil {
+		return ""
+	}
 	var open []string
 	for _, port := range m.ports {
 		if s.Known[port] {

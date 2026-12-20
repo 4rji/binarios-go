@@ -16,7 +16,7 @@ import (
 type options struct {
 	sshOptions
 	target, dir               string
-	tcpPorts                  []string
+	ports                     []string
 	useSSH                    bool
 	minutes                   int
 	interval                  time.Duration
@@ -41,14 +41,14 @@ func optionFlags(o *options) *flag.FlagSet {
 			numbers = append(numbers, int(n))
 		}
 		slices.Sort(numbers)
-		o.tcpPorts = nil
+		o.ports = nil
 		for _, n := range slices.Compact(numbers) {
-			o.tcpPorts = append(o.tcpPorts, strconv.Itoa(n))
+			o.ports = append(o.ports, strconv.Itoa(n))
 		}
 		return nil
 	}
-	f.Func("p", "Check only these TCP `ports` (e.g. 22,443). Default is all 1-65535.", ports)
-	f.Func("c", "Legacy alias for -p `ports` in TCP mode.", ports)
+	f.Func("p", "Limit both protocols to these `ports` (e.g. 53,443). Default is all 1-65535.", ports)
+	f.Func("c", "Legacy alias for -p `ports` outside SSH mode.", ports)
 	f.StringVar(&o.user, "u", "", "Remote `user` (default $USER).")
 	f.StringVar(&o.identity, "i", "", "Private key `file` (default ssh-agent or ~/.ssh/id_ed25519).")
 	f.BoolVar(&o.askPassword, "w", false, "Prompt for the SSH account password per host (hidden input, incompatible with -i).")
@@ -106,11 +106,11 @@ func parseArgs(args []string) (options, error) {
 		return o, fmt.Errorf("cannot combine -c with -p or SSH options")
 	}
 	if o.useSSH && used["p"] {
-		if len(o.tcpPorts) != 1 {
+		if len(o.ports) != 1 {
 			return o, fmt.Errorf("SSH requires a single server port with -p")
 		}
-		o.port, _ = strconv.Atoi(o.tcpPorts[0])
-		o.tcpPorts = nil
+		o.port, _ = strconv.Atoi(o.ports[0])
+		o.ports = nil
 	}
 	if used["t"] && used["e"] {
 		return o, fmt.Errorf("choose either -t or -e")
@@ -142,12 +142,18 @@ func colors(enabled bool) palette {
 	return palette{"\033[1;36m", "\033[1;33m", "\033[32m", "\033[31m", "\033[0m"}
 }
 
-func (c palette) tcpLine(host, ports string) string {
-	color := c.green
-	if ports == "" {
-		color, ports = c.yellow, "ninguno confirmado"
+func (c palette) networkLine(host, tcp, udp string) string {
+	line := c.cyan + host + c.reset
+	if tcp == "" && udp == "" {
+		return line + " · abiertos · " + c.yellow + "ninguno confirmado" + c.reset
 	}
-	return fmt.Sprintf("%s%s%s · TCP abiertos · %s%s%s", c.cyan, host, c.reset, color, ports, c.reset)
+	if tcp != "" {
+		line += " · TCP abiertos · " + c.green + tcp + c.reset
+	}
+	if udp != "" {
+		line += " · UDP abiertos · " + c.green + udp + c.reset
+	}
+	return line
 }
 
 func (c palette) events(lines string) string {
@@ -182,8 +188,9 @@ func printHelp(w io.Writer, color bool) {
 		}
 	}
 	fmt.Fprintf(w, "%sportmon%s  Linux TCP/UDP monitor  ·  UTC\n", heading, reset)
-	fmt.Fprintln(w, "Check remote TCP ports without signing in. Use an IP or extract IPv4 and IPv6 from text files.")
-	fmt.Fprintln(w, "A full round takes about 27 minutes per group of up to five hosts. Only open TCP ports are listed.")
+	fmt.Fprintln(w, "Check TCP ports without signing in. Use an IP or extract IPv4 and IPv6 from text files.")
+	fmt.Fprintln(w, "Private and loopback IPs also get an empty UDP datagram. Only replies confirm open UDP ports.")
+	fmt.Fprintln(w, "A full round takes about 27 minutes per group of up to five hosts.")
 	fmt.Fprintln(w, "Use local or SSH to track all Linux TCP listeners and unconnected UDP sockets across reboots.")
 	fmt.Fprintf(w, "\n%sUsage%s\n", heading, reset)
 	fmt.Fprintf(w, "  %s./portmon <local|IP|file> [options]%s\n", command, reset)
@@ -199,7 +206,7 @@ func printHelp(w io.Writer, color bool) {
 		"./portmon acceso.log -l",
 		"./portmon ~/ips-lab",
 		"./portmon ~/ips-lab -o",
-		"./portmon ips.txt -p 22,80,443 -o",
+		"./portmon ips.txt -p 22,53,443 -o",
 		"./portmon local -e 1s",
 		"./portmon 192.168.1.10 -u admin",
 		"./portmon 192.168.1.10 -u admin -w -o",
