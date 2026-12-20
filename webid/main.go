@@ -22,17 +22,25 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-// run returns 0 on success, 1 when the site cannot be read, and 2 on bad usage.
+// run returns 0 on success, 1 when a site cannot be read, and 2 on bad usage.
 func run(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("webid", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	color := flags.String("color", "auto", "use color: auto, always, or never")
-	save := flags.Bool("d", false, "save the report to a file named after the host, like > host")
+	color := flags.String("color", "auto", "use color in the terminal: auto, always, or never")
+	noSave := flags.Bool("no-save", false, "only show the report: do not save it to host.md")
+	quiet := flags.Bool("q", false, "only save the reports: do not show them")
 	onlyPage := flags.Bool("only-page", false, "request only the page: skip the favicon, port 80, and unknown-path requests")
 	timeout := flags.Duration("timeout", 10*time.Second, "time limit for each request")
 	userAgent := flags.String("ua", defaultUserAgent, "User-Agent to send")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: webid [options] URL\n\nShows how a website identifies itself.\n\nOptions:")
+		fmt.Fprintln(stderr, `Usage: webid [options] URL
+       webid [options] FILE
+
+Shows how a website identifies itself and saves the report to host.md in the
+current directory. FILE lists one domain or URL per line; # starts a comment.
+A site that does not answer gets no file.
+
+Options:`)
 		flags.PrintDefaults()
 	}
 
@@ -59,39 +67,131 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "webid: -color must be auto, always, or never")
 		return 2
 	}
-	target, err := parseTarget(addresses[0])
-	if err != nil {
-		fmt.Fprintln(stderr, "webid:", err)
+	if *quiet && *noSave {
+		fmt.Fprintln(stderr, "webid: -q and -no-save together leave nothing to do")
 		return 2
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	report, err := Collect(ctx, NewFetcher(*timeout, *userAgent), target, *onlyPage)
+	s := scanner{
+		stdout: stdout, stderr: stderr, color: *color,
+		show: !*quiet, save: !*noSave, onlyPage: *onlyPage,
+		timeout: *timeout, userAgent: *userAgent,
+	}
+	if isList(addresses[0]) {
+		return s.scanList(ctx, addresses[0])
+	}
+	target, err := parseTarget(addresses[0])
 	if err != nil {
-		fmt.Fprintf(stderr, "webid: cannot read %s: %s\n", target.URL.Host, clean(err.Error()))
+		fmt.Fprintln(stderr, "webid:", err)
+		return 2
+	}
+	if !s.scan(ctx, target) {
 		return 1
 	}
-	if !*save {
-		report.Print(newPrinter(stdout, *color))
+	return 0
+}
+
+// scanner reads sites and shows or saves their reports.
+type scanner struct {
+	stdout, stderr io.Writer
+	color          string
+	show, save     bool
+	onlyPage       bool
+	timeout        time.Duration
+	userAgent      string
+}
+
+// scan reads one site, shows its report, and saves it to host.md. A site that
+// cannot be read leaves no file.
+func (s scanner) scan(ctx context.Context, target Target) bool {
+	report, err := Collect(ctx, NewFetcher(s.timeout, s.userAgent), target, s.onlyPage)
+	if err != nil {
+		fmt.Fprintf(s.stderr, "webid: cannot read %s: %s\n", target.URL.Host, clean(err.Error()))
+		return false
+	}
+	if s.show {
+		report.Print(newPrinter(s.stdout, s.color))
+	}
+	if !s.save {
+		return true
+	}
+	name := target.URL.Hostname() + ".md"
+	if err := os.WriteFile(name, report.Markdown(target, time.Now()), 0o644); err != nil {
+		fmt.Fprintln(s.stderr, "webid:", err)
+		return false
+	}
+	fmt.Fprintln(s.stderr, "webid: saved", name)
+	return true
+}
+
+// scanList scans every target in a list file, one after the other. A line that
+// is not a valid target, or a site that does not answer, is reported and
+// skipped.
+func (s scanner) scanList(ctx context.Context, name string) int {
+	lines, err := readList(name)
+	if err != nil {
+		fmt.Fprintln(s.stderr, "webid:", err)
+		return 1
+	}
+	if len(lines) == 0 {
+		fmt.Fprintf(s.stderr, "webid: %s lists no domains\n", name)
+		return 2
+	}
+	var failed []string
+	for i, line := range lines {
+		if ctx.Err() != nil {
+			fmt.Fprintf(s.stderr, "webid: interrupted, %d of %d not scanned\n", len(lines)-i, len(lines))
+			return 1
+		}
+		if i > 0 && s.show {
+			fmt.Fprintln(s.stdout)
+		}
+		fmt.Fprintf(s.stderr, "webid: [%d/%d] %s\n", i+1, len(lines), clean(line))
+		target, err := parseTarget(line)
+		if err != nil {
+			fmt.Fprintf(s.stderr, "webid: %s: %s\n", clean(line), err)
+			failed = append(failed, line)
+			continue
+		}
+		if !s.scan(ctx, target) {
+			failed = append(failed, line)
+		}
+	}
+	read := len(lines) - len(failed)
+	if len(failed) == 0 {
+		fmt.Fprintf(s.stderr, "webid: read all %d sites\n", read)
 		return 0
 	}
+	fmt.Fprintf(s.stderr, "webid: read %d of %d sites; failed: %s\n", read, len(lines), clean(strings.Join(failed, ", ")))
+	return 1
+}
 
-	// Like "webid URL > host": a file in the current directory, created or
-	// overwritten, and no color unless -color always asks for it.
-	name := target.URL.Hostname()
-	file, err := os.Create(name)
+// isList reports whether address names an existing file rather than a site.
+func isList(address string) bool {
+	if strings.Contains(address, "://") {
+		return false
+	}
+	info, err := os.Stat(address)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// readList returns the targets in a list file: one per line, with blank lines
+// and # comments left out.
+func readList(name string) ([]string, error) {
+	data, err := os.ReadFile(name)
 	if err != nil {
-		fmt.Fprintln(stderr, "webid:", err)
-		return 1
+		return nil, err
 	}
-	report.Print(newPrinter(file, *color))
-	if err := file.Close(); err != nil {
-		fmt.Fprintln(stderr, "webid:", err)
-		return 1
+	var targets []string
+	for line := range strings.Lines(string(data)) {
+		line, _, _ = strings.Cut(line, "#")
+		if line = strings.TrimSpace(line); line != "" {
+			targets = append(targets, line)
+		}
 	}
-	fmt.Fprintln(stderr, "webid: saved", name)
-	return 0
+	return targets, nil
 }
 
 // Target is the URL to identify.

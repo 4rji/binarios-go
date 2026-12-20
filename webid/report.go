@@ -26,6 +26,26 @@ func (r *Report) Print(p Printer) {
 	p.Table("OTHER RESPONSES", r.probeRows())
 }
 
+// Markdown is the report as a Markdown file: a heading, then the tables as plain
+// text in a code block, so they look the same as in the terminal.
+func (r *Report) Markdown(target Target, now time.Time) []byte {
+	var tables strings.Builder
+	r.Print(Printer{Out: &tables, Width: 100})
+	// The fence must be longer than any run of backticks the site sent.
+	longest, run := 0, 0
+	for _, c := range tables.String() {
+		if c == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	fence := strings.Repeat("`", max(3, longest+1))
+	return fmt.Appendf(nil, "# %s\n\nwebid %s, %s\n\n%stext\n%s%s\n",
+		target.URL.Hostname(), target.URL, now.Format("2006-01-02 15:04 MST"), fence, tables.String(), fence)
+}
+
 func label(name, value string) Row { return styled(name, value, StyleNone) }
 
 func styled(name, value string, style Style) Row {

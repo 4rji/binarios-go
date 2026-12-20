@@ -13,6 +13,22 @@ import (
 	"testing"
 )
 
+// TestMain runs the tests in an empty directory, so the reports that run saves
+// do not land next to the sources.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "webid-test")
+	if err == nil {
+		err = os.Chdir(dir)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
 const faviconBytes = "\x00\x00\x01\x00hello"
 
 // decoy answers like a Python backend that pretends to be IIS behind Caddy.
@@ -141,29 +157,33 @@ func TestRunStopsRedirectLoops(t *testing.T) {
 	}
 }
 
-func TestRunDSavesTheReportToAFileNamedAfterTheHost(t *testing.T) {
+func TestRunSavesTheReportToHostMD(t *testing.T) {
 	t.Chdir(t.TempDir())
-	if err := os.WriteFile("127.0.0.1", []byte("old content\n"), 0o644); err != nil {
+	if err := os.WriteFile("127.0.0.1.md", []byte("old content\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewTLSServer(&decoy{})
 	defer server.Close()
 
-	code, out, errOut := runTool(t, "-d", server.URL)
+	code, out, errOut := runTool(t, "-color", "always", server.URL)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	if out != "" {
-		t.Errorf("stdout = %q, want nothing", out)
+	if !strings.Contains(out, "Microsoft IIS 10.0") {
+		t.Errorf("the report is not shown: %q", out)
 	}
-	if !strings.Contains(errOut, "127.0.0.1") {
+	if !strings.Contains(errOut, "saved 127.0.0.1.md") {
 		t.Errorf("stderr %q does not name the file", errOut)
 	}
-	saved, err := os.ReadFile("127.0.0.1")
+	saved, err := os.ReadFile("127.0.0.1.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	report := string(saved)
+	if !strings.HasPrefix(report, "# 127.0.0.1\n") || !strings.Contains(report, "\n```text\n╭─ SITE") ||
+		!strings.HasSuffix(report, "╯\n```\n") {
+		t.Errorf("file is not a Markdown report:\n%s", report)
+	}
 	if !strings.Contains(report, "Microsoft IIS 10.0") || strings.Contains(report, "old content") {
 		t.Errorf("file is not the new report:\n%s", report)
 	}
@@ -172,15 +192,84 @@ func TestRunDSavesTheReportToAFileNamedAfterTheHost(t *testing.T) {
 	}
 }
 
-func TestRunDDoesNotCreateAFileWhenTheSiteCannotBeRead(t *testing.T) {
+func TestRunQSavesWithoutShowing(t *testing.T) {
+	t.Chdir(t.TempDir())
+	server := httptest.NewTLSServer(&decoy{})
+	defer server.Close()
+	code, out, errOut := runTool(t, "-q", "-only-page", server.URL)
+	if code != 0 || out != "" {
+		t.Fatalf("exit %d, stdout %q, stderr %q; want 0 and no output", code, out, errOut)
+	}
+	if _, err := os.Stat("127.0.0.1.md"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestRunNoSaveOnlyShows(t *testing.T) {
+	t.Chdir(t.TempDir())
+	server := httptest.NewTLSServer(&decoy{})
+	defer server.Close()
+	code, out, errOut := runTool(t, "-no-save", "-only-page", server.URL)
+	if code != 0 || !strings.Contains(out, "Microsoft IIS 10.0") {
+		t.Fatalf("exit %d, stderr %q; want 0 and the report", code, errOut)
+	}
+	if entries, _ := os.ReadDir("."); len(entries) != 0 {
+		t.Errorf("-no-save wrote %v", entries)
+	}
+}
+
+func TestRunDoesNotCreateAFileWhenTheSiteCannotBeRead(t *testing.T) {
 	t.Chdir(t.TempDir())
 	server := httptest.NewServer(&decoy{})
 	defer server.Close()
-	if code, _, _ := runTool(t, "-d", strings.Replace(server.URL, "http://", "https://", 1)); code != 1 {
+	if code, _, _ := runTool(t, strings.Replace(server.URL, "http://", "https://", 1)); code != 1 {
 		t.Fatalf("exit %d, want 1", code)
 	}
-	if _, err := os.Stat("127.0.0.1"); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("file exists after a failed run: %v", err)
+	if entries, _ := os.ReadDir("."); len(entries) != 0 {
+		t.Errorf("files exist after a failed run: %v", entries)
+	}
+}
+
+func TestRunScansEveryTargetInAListFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	server := httptest.NewTLSServer(&decoy{})
+	defer server.Close()
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	dead := "https://localhost:" + closed.URL[strings.LastIndex(closed.URL, ":")+1:]
+	list := "# targets\n\n" + dead + "\r\nftp://bad.test\n  " + server.URL + "  # the decoy\n"
+	if err := os.WriteFile("targets.txt", []byte(list), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, errOut := runTool(t, "-only-page", "targets.txt")
+	if code != 1 {
+		t.Fatalf("exit %d, want 1 because two targets failed: %s", code, errOut)
+	}
+	for _, want := range []string{"[1/3] " + dead, "cannot read localhost", "[2/3] ftp://bad.test", "unsupported scheme",
+		"[3/3] " + server.URL, "saved 127.0.0.1.md", "read 1 of 3 sites; failed: " + dead + ", ftp://bad.test"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, errOut)
+		}
+	}
+	if !strings.Contains(out, "Microsoft IIS 10.0") {
+		t.Errorf("the decoy's report is not shown: %s", out)
+	}
+	if _, err := os.Stat("127.0.0.1.md"); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat("localhost.md"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a file was saved for the site that did not answer: %v", err)
+	}
+}
+
+func TestRunRejectsAnEmptyListFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("empty.txt", []byte("# nothing yet\n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runTool(t, "empty.txt"); code != 2 || !strings.Contains(errOut, "lists no domains") {
+		t.Fatalf("exit %d, stderr %q; want 2 and a message", code, errOut)
 	}
 }
 
@@ -196,7 +285,7 @@ func TestRunWarnsWhenUnknownPathsReturn200(t *testing.T) {
 }
 
 func TestRunRejectsBadUsage(t *testing.T) {
-	for _, args := range [][]string{{}, {"a.test", "b.test"}, {"ftp://a.test"}, {"https://"}, {"a.test", "-color", "blue"}} {
+	for _, args := range [][]string{{}, {"a.test", "b.test"}, {"ftp://a.test"}, {"https://"}, {"a.test", "-color", "blue"}, {"-q", "-no-save", "a.test"}} {
 		if code, _, errOut := runTool(t, args...); code != 2 || errOut == "" {
 			t.Errorf("run(%q) = %d, stderr %q; want exit 2 with a message", args, code, errOut)
 		}

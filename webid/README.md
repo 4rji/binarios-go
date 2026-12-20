@@ -6,9 +6,14 @@ It is a standalone Go program: no dependencies, and nothing imported from the re
 
 ```bash
 go build -o webid .
-./webid example.com
+./webid example.com                  # shows the report and saves example.com.md
 ./webid https://example.com/login
+./webid dominios.txt                 # every domain in the file, one after the other
 ```
+
+Each report is shown in the terminal and saved to `<host>.md` in the current directory, overwriting it: a heading, then the same tables in a code block, without color. A site that does not answer gets no file, and an earlier `.md` for it is left as it was.
+
+A file argument lists one domain or URL per line; blank lines and `#` comments are skipped. A line that is not a valid URL, or a site that does not answer, is reported and skipped, and the run ends with a summary of what failed (exit 1 when anything failed). An argument that names an existing file is always read as a list.
 
 Without a scheme it tries HTTPS first, and plain HTTP only when HTTPS cannot be reached (closed port or failed handshake). An error after connecting, or Ctrl-C, is reported as is.
 
@@ -31,9 +36,10 @@ Headers are what the site claims about itself, and they can be fake. The WARNING
 
 | Option | Meaning |
 | --- | --- |
-| `-d` | Save the report to a file named after the host in the current directory, like `> host`: `./webid -d example.com` writes `example.com`, overwriting it, without color. Nothing is written when the site cannot be read. Git ignores these files in this folder; move one to `examples/` to keep it |
+| `-q` | Only save the reports, without showing them; useful with a long list |
+| `-no-save` | Only show the report; write no `.md` file |
 | `-only-page` | Request only the page; skip the favicon, port 80, and unknown-path requests |
-| `-color auto\|always\|never` | Use `always` with `less -R`. `auto` also respects `NO_COLOR` |
+| `-color auto\|always\|never` | Color in the terminal; the `.md` file never has color. Use `always` with `less -R`. `auto` also respects `NO_COLOR` |
 | `-timeout 10s` | Time limit for each request |
 | `-ua "..."` | User-Agent to send; the default is `Mozilla/5.0 (compatible; webid/1.0)` |
 
