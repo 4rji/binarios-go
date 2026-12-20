@@ -191,6 +191,7 @@ func printHelp(w io.Writer, color bool) {
 	fmt.Fprintln(w, "Check TCP ports without signing in. Use an IP or extract IPv4 and IPv6 from text files.")
 	fmt.Fprintln(w, "Private and loopback IPs also get an empty UDP datagram. Only replies confirm open UDP ports.")
 	fmt.Fprintln(w, "A full round takes about 27 minutes per group of up to five hosts.")
+	fmt.Fprintln(w, "Port changes are saved as they arrive. JSON marks unfinished network rounds as partial.")
 	fmt.Fprintln(w, "Use local or SSH to track all Linux TCP listeners and unconnected UDP sockets across reboots.")
 	fmt.Fprintf(w, "\n%sUsage%s\n", heading, reset)
 	fmt.Fprintf(w, "  %s./portmon <local|IP|file> [options]%s\n", command, reset)

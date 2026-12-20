@@ -108,7 +108,7 @@ func TestUDPHistoryAndResume(t *testing.T) {
 		}
 		defer db.log.Close()
 		s := sample{TCP: &portSnapshot{Known: map[string]bool{"53": tcp}}, UDP: udp}
-		lines, err := db.record(observation{host, time.Now(), s, nil})
+		lines, err := db.record(observation{host: host, at: time.Now(), data: s})
 		if err != nil {
 			t.Fatal(err)
 		}

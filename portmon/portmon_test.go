@@ -189,7 +189,7 @@ func TestChangesAcrossReboot(t *testing.T) {
 		for _, key := range keys {
 			s.Ports[key] = true
 		}
-		o := observation{host, at, s, nil}
+		o := observation{host: host, at: at, data: s}
 		if boot == "" {
 			o.err = errors.New("SSH fuera de servicio")
 		}
@@ -238,7 +238,7 @@ func TestResumeAndLock(t *testing.T) {
 		other.log.Close()
 		t.Fatal("dos escritores")
 	}
-	first := observation{"local", time.Now(), sample{Boot: bootA, Start: 3, End: 3, Ports: map[string]bool{"TCP 127.0.0.1:22": true}}, nil}
+	first := observation{host: "local", at: time.Now(), data: sample{Boot: bootA, Start: 3, End: 3, Ports: map[string]bool{"TCP 127.0.0.1:22": true}}}
 	if _, err = db.record(first); err != nil {
 		t.Fatal(err)
 	}

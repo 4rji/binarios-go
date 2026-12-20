@@ -42,7 +42,7 @@ En este ejemplo encuentra `192.0.2.10`, `2001:db8::25` y `192.0.2.15`. El prefij
 
 Sin `-p` se comprueban los puertos del 1 al 65535. Con `-p 22,53,443` se comprueban solo esos tres números en ambos protocolos. Se eliminan los duplicados y el resumen se ordena por número. Se conserva `-c` como alias de `-p` fuera del modo SSH.
 
-Una ronda completa tarda unos **27 minutos** por grupo de hasta cinco equipos. Los dos protocolos se comprueban en la misma ronda. La terminal muestra los puertos abiertos a medida que se detectan. Al terminar la ronda de cada IP se guarda su estado y se muestra el resumen inicial o los cambios.
+Una ronda completa tarda unos **27 minutos** por grupo de hasta cinco equipos. Los dos protocolos se comprueban en la misma ronda. Portmon guarda los cambios confirmados a medida que los detecta, incluso en segundo plano. La terminal muestra los puertos abiertos durante la ronda completa y el resumen al terminar cada IP.
 
 - **TCP** abre y cierra la conexión sin enviar datos de aplicación.
 - **UDP** envía un datagrama vacío a cada puerto de las IP privadas (IPv4 privada e IPv6 ULA) y de loopback. Espera hasta un segundo y solo muestra el puerto si recibe una respuesta de esa IP y ese puerto. Un servicio que exige un mensaje específico puede estar activo y no aparecer.
@@ -105,7 +105,17 @@ La cuenta remota necesita permiso para leer las tablas de `/proc/net`, `/proc/up
 
 ## Interpretar el historial
 
-El monitor escribe en el directorio actual o en `-d RUTA`. Para `ips.txt` usa `ips_scan.log` y `ips_scan.json`. Para `192.0.2.10` usa `192.0.2.10_scan.log` y `192.0.2.10_scan.json`. En los nombres IPv6 sustituye los dos puntos por guiones bajos. El JSON conserva el último estado válido por equipo para reanudar la comparación. El log agrega únicamente eventos.
+El monitor escribe en el directorio donde lo ejecutás o en `-d RUTA`. El encabezado muestra las rutas completas. Para `ips.txt` usa `ips_scan.log` y `ips_scan.json`. Para `192.0.2.10` usa `192.0.2.10_scan.log` y `192.0.2.10_scan.json`. En los nombres IPv6 sustituye los dos puntos por guiones bajos.
+
+En el modo de red el log registra el inicio del primer inventario de cada IP y los cambios confirmados. Si no hay cambios, el log puede quedar igual. El JSON se actualiza al iniciar y terminar cada IP, al registrar eventos y aproximadamente cada minuto mientras siguen las comprobaciones.
+
+Mientras una ronda esté incompleta, el JSON incluye `partial` con la hora de inicio, la última actualización y los contadores `checks_done` y `checks_total`. TCP y UDP cuentan por separado. El campo `last_ok_utc` corresponde a la última ronda completa y válida. Si interrumpís la lectura con Ctrl+C, quedan guardados los cambios confirmados. La ejecución siguiente empieza una ronda nueva y conserva como referencia los puertos pendientes de comprobar.
+
+Para seguir los eventos de una ejecución iniciada en tu carpeta personal con `portmon ~/ips-lab`, usá otra terminal.
+
+```bash
+tail -f ~/ips-lab_scan.log
+```
 
 Ejemplo de cambios detectados por el inventario de Linux
 

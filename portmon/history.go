@@ -18,6 +18,14 @@ type observation struct {
 	at   time.Time
 	data sample
 	err  error
+	step *checkUpdate
+}
+
+type scanProgress struct {
+	Started time.Time `json:"started_utc"`
+	Updated time.Time `json:"updated_utc"`
+	Checked int       `json:"checks_done"`
+	Total   int       `json:"checks_total"`
 }
 
 type opening struct {
@@ -33,6 +41,7 @@ type history struct {
 	Since    map[string]opening `json:"opening_windows,omitzero"`
 	TCP      *portSnapshot      `json:"tcp,omitempty"`
 	UDP      *portSnapshot      `json:"udp,omitempty"`
+	Partial  *scanProgress      `json:"partial,omitempty"`
 	Failure  string             `json:"error,omitempty"`
 	FailedAt *time.Time         `json:"error_since_utc,omitempty"`
 }
@@ -47,8 +56,25 @@ func (h *history) update(o observation) string {
 		fmt.Fprintf(&out, format, args...)
 		out.WriteByte('\n')
 	}
+	if step := o.step; step != nil {
+		if step.total > 0 {
+			h.Partial = &scanProgress{Started: at, Updated: at, Total: step.total}
+			if h.Boot == "" && h.TCP == nil && h.UDP == nil && h.FailedAt == nil {
+				h.TCP = &portSnapshot{Known: make(map[string]bool)}
+				event("HOST BASELINE mode=network checks=%d", step.total)
+			}
+			return out.String()
+		}
+		h.Partial.Checked++
+		h.Partial.Updated = at
+		if step.state == unknown {
+			return ""
+		}
+	} else {
+		h.Partial = nil
+	}
 	s := o.data
-	network := s.TCP != nil || s.UDP != nil
+	network := o.step != nil || s.TCP != nil || s.UDP != nil
 	if o.err == nil && !network && s.Boot == h.Boot && s.End < h.End {
 		o.err = fmt.Errorf("el tiempo activo retrocedió sin cambiar el arranque")
 	}
@@ -65,7 +91,7 @@ func (h *history) update(o observation) string {
 	}
 	if network != (h.TCP != nil || h.UDP != nil) {
 		// Un cambio de método requiere una nueva referencia, no un reinicio.
-		*h = history{}
+		*h = history{Partial: h.Partial}
 	}
 	if h.FailedAt != nil {
 		event("HOST RECOVERED since_error=%.3fs", at.Sub(*h.FailedAt).Seconds())
@@ -75,6 +101,10 @@ func (h *history) update(o observation) string {
 	if network {
 		if h.TCP == nil && h.UDP == nil {
 			event("HOST BASELINE mode=network")
+		}
+		if o.step != nil {
+			h.updateCheck(o.host, o.step, event)
+			return out.String()
 		}
 		h.TCP = updatePorts(o.host, "TCP", h.TCP, s.TCP, event)
 		h.UDP = updatePorts(o.host, "UDP", h.UDP, s.UDP, event)
@@ -127,6 +157,44 @@ func (h *history) update(o observation) string {
 	return out.String()
 }
 
+func portChange(prev *portSnapshot, port string, isOpen bool) string {
+	wasOpen, known := prev.Known[port]
+	switch {
+	case isOpen == wasOpen:
+		return ""
+	case !known:
+		return "INITIAL"
+	case isOpen:
+		return "OPENED"
+	default:
+		return "CLOSED"
+	}
+}
+
+// Durante una ronda solo se modifican los puertos abiertos o cuyo cierre
+// se confirmó. Los demás conservan su estado hasta tener la muestra completa.
+func (h *history) updateCheck(host string, step *checkUpdate, event func(string, ...any)) {
+	target := &h.TCP
+	if step.protocol == "UDP" {
+		target = &h.UDP
+	}
+	if *target == nil {
+		*target = &portSnapshot{Known: make(map[string]bool)}
+	}
+	prev := *target
+	isOpen := step.state == open
+	kind := portChange(prev, step.port, isOpen)
+	if kind != "" {
+		event("%s %s %s", step.protocol, net.JoinHostPort(host, step.port), kind)
+	}
+	if kind != "" || isOpen {
+		prev.Known[step.port] = isOpen
+		if i := slices.Index(prev.Unconfirmed, step.port); i >= 0 {
+			prev.Unconfirmed = slices.Delete(prev.Unconfirmed, i, i+1)
+		}
+	}
+}
+
 func updatePorts(host, protocol string, prev, s *portSnapshot, event func(string, ...any)) *portSnapshot {
 	if s == nil {
 		return nil
@@ -135,21 +203,12 @@ func updatePorts(host, protocol string, prev, s *portSnapshot, event func(string
 		prev = &portSnapshot{}
 	}
 	for _, port := range slices.Sorted(maps.Keys(s.Known)) {
-		open := s.Known[port]
-		wasOpen, known := prev.Known[port]
-		if open == wasOpen {
-			continue
+		if kind := portChange(prev, port, s.Known[port]); kind != "" {
+			event("%s %s %s", protocol, net.JoinHostPort(host, port), kind)
 		}
-		kind := "OPENED"
-		if !known {
-			kind = "INITIAL"
-		} else if !open {
-			kind = "CLOSED"
-		}
-		event("%s %s %s", protocol, net.JoinHostPort(host, port), kind)
 	}
 	// Conservar el último valor confirmado solo para puertos aún monitoreados.
-	next := &portSnapshot{Known: maps.Clone(s.Known), Unconfirmed: s.Unconfirmed}
+	next := &portSnapshot{Known: maps.Clone(s.Known), Unconfirmed: slices.Clone(s.Unconfirmed)}
 	for _, port := range s.Unconfirmed {
 		if open, ok := prev.Known[port]; ok {
 			next.Known[port] = open
@@ -217,6 +276,7 @@ func (db *store) record(o observation) (string, error) {
 		h = &history{}
 		db.hosts[o.host] = h
 	}
+	boundary := (o.step != nil && o.step.total > 0) || (o.step == nil && h.Partial != nil)
 	lines := h.update(o)
 	if lines != "" {
 		if _, err := db.log.WriteString(lines); err != nil {
@@ -227,7 +287,7 @@ func (db *store) record(o observation) (string, error) {
 		}
 	}
 	// Evitar una reescritura por segundo cuando no hay cambios.
-	if lines != "" || time.Since(db.saved) >= time.Minute {
+	if lines != "" || boundary || time.Since(db.saved) >= time.Minute {
 		return lines, db.save()
 	}
 	return lines, nil

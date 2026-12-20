@@ -33,10 +33,28 @@ type portSnapshot struct {
 }
 
 type networkMonitor struct {
-	ports  []string
-	slots  chan struct{}
-	dial   func(context.Context, string, string) (net.Conn, error)
-	onOpen func(host, protocol, port string)
+	ports   []string
+	slots   chan struct{}
+	dial    func(context.Context, string, string) (net.Conn, error)
+	updates chan<- observation
+}
+
+// El inicio de la ronda y sus resultados pasan por el mismo escritor que
+// la muestra completa. Ninguna conexión escribe directamente en el historial.
+type checkUpdate struct {
+	total          int
+	protocol, port string
+	state          portState
+}
+
+func (m *networkMonitor) report(ctx context.Context, host string, step checkUpdate) {
+	if m.updates == nil {
+		return
+	}
+	select {
+	case m.updates <- observation{host: host, at: time.Now().UTC(), step: &step}:
+	case <-ctx.Done():
+	}
 }
 
 func newNetworkMonitor(ports []string) *networkMonitor {
@@ -96,23 +114,25 @@ func (m *networkMonitor) read(ctx context.Context, host string) (sample, error) 
 	if monitorUDP(host) {
 		udp = make([]portState, len(m.ports))
 	}
+	m.report(ctx, host, checkUpdate{total: len(tcp) + len(udp)})
 	var wg sync.WaitGroup
 	var first sync.Once
 	var firstErr error
 	check := func(network, port string) portState {
 		err := m.check(ctx, network, net.JoinHostPort(host, port))
+		state := unknown
 		switch {
 		case err == nil:
-			if m.onOpen != nil && ctx.Err() == nil {
-				m.onOpen(host, strings.ToUpper(network), port)
-			}
-			return open
+			state = open
 		case errors.Is(err, syscall.ECONNREFUSED):
-			return closed
+			state = closed
 		default:
 			first.Do(func() { firstErr = err })
-			return unknown
 		}
+		if ctx.Err() == nil {
+			m.report(ctx, host, checkUpdate{protocol: strings.ToUpper(network), port: port, state: state})
+		}
+		return state
 	}
 	pace := time.NewTicker(25 * time.Millisecond)
 	defer pace.Stop()

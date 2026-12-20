@@ -42,7 +42,7 @@ func watch(ctx context.Context, host string, o options, read func() (sample, err
 			return
 		}
 		select {
-		case updates <- observation{host, time.Now().UTC(), s, err}:
+		case updates <- observation{host: host, at: time.Now().UTC(), data: s, err: err}:
 		case <-ctx.Done():
 			return
 		}
@@ -115,12 +115,18 @@ func run(ctx context.Context, o options) error {
 	if err = os.MkdirAll(o.dir, 0700); err != nil {
 		return err
 	}
-	db, err := openStore(filepath.Join(o.dir, base))
+	prefix, err := filepath.Abs(filepath.Join(o.dir, base))
+	if err != nil {
+		return err
+	}
+	db, err := openStore(prefix)
 	if err != nil {
 		return err
 	}
 	defer db.log.Close()
 	status, output := colors(useColor(os.Stderr)), colors(useColor(os.Stdout))
+	updates := make(chan observation, 64)
+	showLive := false
 	fmt.Fprintf(os.Stderr, "%sportmon%s · %d equipo(s) · UTC · %s · %s\n", status.cyan, status.reset, len(hosts), db.log.Name(), db.path)
 	if checks != nil {
 		unit := "puertos"
@@ -132,19 +138,13 @@ func run(ctx context.Context, o options) error {
 			protocols += " + UDP en IP privadas y loopback"
 		}
 		fmt.Fprintf(os.Stderr, "%s · %s%d%s %s por equipo\n", protocols, status.cyan, len(checks.ports), status.reset, unit)
-		// Una ronda completa tarda varios minutos. En terminal, anunciar los
-		// puertos que aceptan la conexión sin esperar al resumen definitivo.
-		if len(checks.ports) == portCount && term.IsTerminal(int(os.Stderr.Fd())) {
-			checks.onOpen = func(host, protocol, port string) {
-				fmt.Fprintf(os.Stderr, "%s%s%s · %s abierto · %s%s%s\n", status.cyan, host, status.reset, protocol, status.green, port, status.reset)
-			}
-		}
+		checks.updates = updates
+		showLive = len(checks.ports) == portCount && term.IsTerminal(int(os.Stderr.Fd()))
 	}
 	if !o.once {
 		fmt.Fprintf(os.Stderr, "Intervalo %s%s%s · Ctrl+C para terminar\n", status.yellow, o.interval, status.reset)
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	updates := make(chan observation)
 	var wg sync.WaitGroup
 	defer func() {
 		cancel()
@@ -177,6 +177,12 @@ func run(ctx context.Context, o options) error {
 		lines, err := db.record(item)
 		if err != nil {
 			return err
+		}
+		if step := item.step; step != nil {
+			if showLive && step.state == open {
+				fmt.Fprintf(os.Stderr, "%s%s%s · %s abierto · %s%s%s\n", status.cyan, item.host, status.reset, step.protocol, status.green, step.port, status.reset)
+			}
+			continue
 		}
 		h := db.hosts[item.host]
 		if h.FailedAt != nil && (o.once || errors.Is(item.err, errPasswordAuth)) {
@@ -212,7 +218,7 @@ func run(ctx context.Context, o options) error {
 				continue
 			}
 			s, readErr := localSample()
-			lines, err := db.record(observation{host, time.Now().UTC(), s, readErr})
+			lines, err := db.record(observation{host: host, at: time.Now().UTC(), data: s, err: readErr})
 			if err != nil {
 				return err
 			}

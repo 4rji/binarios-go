@@ -160,7 +160,7 @@ func TestNetworkDisplay(t *testing.T) {
 func TestTCPHistory(t *testing.T) {
 	h := history{}
 	record := func(s sample, err error) string {
-		return h.update(observation{"192.0.2.1", time.Now(), s, err})
+		return h.update(observation{host: "192.0.2.1", at: time.Now(), data: s, err: err})
 	}
 	inventory := sample{Boot: bootA, Start: 1, End: 2, Ports: map[string]bool{"UDP 0.0.0.0:53": true}}
 	record(inventory, nil)
