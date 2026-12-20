@@ -239,7 +239,7 @@ func TestResumeAndLock(t *testing.T) {
 		t.Fatal("dos escritores")
 	}
 	first := observation{"local", time.Now(), sample{Boot: bootA, Start: 3, End: 3, Ports: map[string]bool{"TCP 127.0.0.1:22": true}}, nil}
-	if err = db.record(first); err != nil {
+	if _, err = db.record(first); err != nil {
 		t.Fatal(err)
 	}
 	db.log.Close()
@@ -251,7 +251,7 @@ func TestResumeAndLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = db.record(first); err != nil {
+	if _, err = db.record(first); err != nil {
 		t.Fatal(err)
 	}
 	db.log.Close()

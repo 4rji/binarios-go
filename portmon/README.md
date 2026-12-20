@@ -1,6 +1,6 @@
 # portmon
 
-Registra los cambios de puertos. Por defecto comprueba si las IP remotas aceptan conexiones TCP. En Linux también puede leer los sockets TCP y UDP y medir cambios desde el arranque, en la máquina local o por SSH.
+Registra los cambios de puertos. Por defecto comprueba los **65 535 puertos TCP** de cada IP remota. En Linux también puede leer los sockets TCP y UDP y medir cambios desde el arranque, en la máquina local o por SSH.
 
 ### Uso
 
@@ -8,14 +8,15 @@ Registra los cambios de puertos. Por defecto comprueba si las IP remotas aceptan
 ./portmon ~/ips-lab
 ./portmon ~/ips-lab -o
 ./portmon acceso.log -l
-./portmon acceso.log -c 22,80,443 -o
+./portmon ~/ips-lab -p 22,80,443
+./portmon acceso.log -p 443 -o
 ./portmon local -e 1s
 ./portmon 192.168.1.10 -u admin -w -o
 ./portmon ~/ips-lab -u admin -i ~/.ssh/id_ed25519 -p 2222
 ./portmon ips.txt -u admin -t 60
 ```
 
-Usá `./portmon -h` para mostrar la ayuda en inglés. La terminal usa color salvo que definas `NO_COLOR=1`.
+Usá `./portmon -h` para mostrar la ayuda en inglés. En la terminal las IP se resaltan en cian y los puertos abiertos en verde. Podés desactivar el color con `NO_COLOR=1`. La salida redirigida, el log y el JSON quedan sin códigos de color.
 
 | Comando | Qué hace | Qué guarda |
 |---|---|---|
@@ -39,11 +40,17 @@ En este ejemplo encuentra `192.0.2.10`, `2001:db8::25` y `192.0.2.15`. El prefij
 
 ### Comprobación TCP
 
-Para cada IP remota se comprueban los puertos **22, 25, 53, 80, 443, 445, 3389, 8006, 8080 y 8443**. Con `-c 80,443` elegís tu propia lista. La comprobación abre y cierra la conexión sin enviar datos de aplicación ni iniciar sesión, incluso en el puerto 22. Espera hasta un segundo por puerto.
+Sin `-p` se comprueban todos los puertos TCP del 1 al 65535. Con `-p 22,443,8080` se comprueban solo esos tres. Se eliminan los duplicados y el resumen se ordena por número. Se conserva `-c` como alias de `-p` en modo TCP.
 
-La primera ronda muestra los puertos abiertos por IP. Una conexión rechazada confirma que el puerto está cerrado. Si vence la espera, el puerto queda sin confirmar y se conserva el último estado conocido. Si ningún puerto da una respuesta concluyente, se registra un error del equipo. El modo TCP usa la hora UTC del monitor y solo informa lo que se puede comprobar desde su red.
+Una ronda completa tarda unos **27 minutos** por grupo de hasta cinco equipos. Las conexiones se distribuyen a lo largo de la ronda y cada una tiene un límite de un segundo. El programa cierra la conexión sin enviar datos de aplicación ni iniciar sesión, incluso en el puerto 22. La terminal muestra los puertos abiertos a medida que se detectan durante una ronda completa. Al terminar la ronda de cada IP se guarda su estado y se muestra el resumen inicial o los cambios.
 
-El destino `local` y las IP de la propia máquina usan el inventario de Linux. Con `-c` también podés comprobar una IP propia por TCP. Al pasar de inventario a TCP o viceversa, la primera lectura válida inicia una nueva comparación en el mismo historial.
+```text
+192.0.2.10 · TCP abiertos · 22,443
+```
+
+La terminal enumera únicamente los puertos abiertos. Si la conexión es rechazada, se registra el cierre de un puerto que antes estaba abierto. Si vence la espera, se conserva el último estado conocido para comparar en la siguiente ronda. Si ningún puerto da una respuesta concluyente se muestra un error del equipo. El modo TCP usa la hora UTC del monitor.
+
+El destino `local` y las IP de la propia máquina usan el inventario de Linux. Con `-p` también podés comprobar una IP propia por TCP. Al pasar de inventario a TCP o viceversa, la primera lectura válida inicia una nueva comparación en el mismo historial.
 
 ## Cómo medir un reinicio
 
@@ -62,7 +69,7 @@ Si solo consultás por SSH, el primer inventario tras reiniciar llegará cuando 
 
 ## Inventario por SSH
 
-SSH se activa para las IP remotas únicamente al especificar `-u`, `-p`, `-i`, `-w` o `-k`. Para usar los valores habituales basta con `-p 22`. Estas opciones son incompatibles con `-c`.
+SSH se activa para las IP remotas únicamente al especificar `-u`, `-i`, `-w` o `-k`. En ese modo, `-p` indica un único puerto del servidor SSH y se rechaza `-c`. Por ejemplo, `-p 2222` por sí solo comprueba ese puerto TCP y `-u admin -p 2222` solicita el inventario por SSH.
 
 El cliente usa `$USER` o `-u`, puerto 22 o `-p`, y verifica la identidad del servidor con `~/.ssh/known_hosts` o `-k`. Primero verificá la clave de cada IP por un canal de confianza. Para un puerto distinto de 22 la entrada usa el formato `[IP]:puerto`. Los errores `knownhosts: key mismatch` y `knownhosts: key is unknown` corresponden a la identidad del servidor y requieren revisarla incluso con `-w`.
 

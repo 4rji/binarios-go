@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/term"
 )
 
 type options struct {
@@ -20,8 +23,6 @@ type options struct {
 	once, list, systemd, help bool
 }
 
-var defaultTCPPorts = []string{"22", "25", "53", "80", "443", "445", "3389", "8006", "8080", "8443"}
-
 func optionFlags(o *options) *flag.FlagSet {
 	f := flag.NewFlagSet("portmon", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
@@ -30,24 +31,25 @@ func optionFlags(o *options) *flag.FlagSet {
 	f.BoolVar(&o.once, "o", false, "Run once, save JSON and log new events, then exit.")
 	f.BoolVar(&o.list, "l", false, "Print unique targets and exit without connecting or writing logs.")
 	f.StringVar(&o.dir, "d", ".", "Output `directory` for the log and JSON state (default .).")
-	f.Func("c", "Check TCP `ports` on IPs (default "+strings.Join(defaultTCPPorts, ",")+").", func(value string) error {
-		seen := make(map[string]bool)
-		o.tcpPorts = nil
+	ports := func(value string) error {
+		var numbers []int
 		for _, field := range strings.Split(value, ",") {
 			n, err := strconv.ParseUint(strings.TrimSpace(field), 10, 16)
 			if err != nil || n == 0 {
-				return fmt.Errorf("expected comma-separated TCP ports from 1 to 65535")
+				return fmt.Errorf("expected comma-separated ports from 1 to 65535")
 			}
-			port := strconv.FormatUint(n, 10)
-			if !seen[port] {
-				o.tcpPorts = append(o.tcpPorts, port)
-				seen[port] = true
-			}
+			numbers = append(numbers, int(n))
+		}
+		slices.Sort(numbers)
+		o.tcpPorts = nil
+		for _, n := range slices.Compact(numbers) {
+			o.tcpPorts = append(o.tcpPorts, strconv.Itoa(n))
 		}
 		return nil
-	})
+	}
+	f.Func("p", "Check only these TCP `ports` (e.g. 22,443). Default is all 1-65535.", ports)
+	f.Func("c", "Legacy alias for -p `ports` in TCP mode.", ports)
 	f.StringVar(&o.user, "u", "", "Remote `user` (default $USER).")
-	f.IntVar(&o.port, "p", 22, "Server `port` (default 22).")
 	f.StringVar(&o.identity, "i", "", "Private key `file` (default ssh-agent or ~/.ssh/id_ed25519).")
 	f.BoolVar(&o.askPassword, "w", false, "Prompt for the SSH account password per host (hidden input, incompatible with -i).")
 	f.StringVar(&o.knownHosts, "k", "", "Known hosts `file` (default ~/.ssh/known_hosts).")
@@ -58,6 +60,7 @@ func optionFlags(o *options) *flag.FlagSet {
 
 func parseArgs(args []string) (options, error) {
 	var o options
+	o.port = 22
 	f := optionFlags(&o)
 	if len(args) == 0 {
 		o.help = true
@@ -95,12 +98,19 @@ func parseArgs(args []string) (options, error) {
 	}
 	used := map[string]bool{}
 	f.Visit(func(item *flag.Flag) { used[item.Name] = true })
-	o.useSSH = used["u"] || used["p"] || used["i"] || used["k"] || o.askPassword
+	o.useSSH = used["u"] || used["i"] || used["k"] || o.askPassword
 	if o.askPassword && used["i"] {
 		return o, fmt.Errorf("choose either -i for a private key or -w for a password")
 	}
-	if used["c"] && o.useSSH {
-		return o, fmt.Errorf("cannot combine -c with SSH options (-u, -p, -i, -w, -k)")
+	if used["c"] && (used["p"] || o.useSSH) {
+		return o, fmt.Errorf("cannot combine -c with -p or SSH options")
+	}
+	if o.useSSH && used["p"] {
+		if len(o.tcpPorts) != 1 {
+			return o, fmt.Errorf("SSH requires a single server port with -p")
+		}
+		o.port, _ = strconv.Atoi(o.tcpPorts[0])
+		o.tcpPorts = nil
 	}
 	if used["t"] && used["e"] {
 		return o, fmt.Errorf("choose either -t or -e")
@@ -114,22 +124,53 @@ func parseArgs(args []string) (options, error) {
 	if o.interval <= 0 {
 		return o, fmt.Errorf("-e requires a positive duration")
 	}
-	if o.port < 1 || o.port > 65535 {
-		return o, fmt.Errorf("-p requires an SSH port from 1 to 65535")
-	}
 	return o, nil
 }
 
 func useColor(out *os.File) bool {
-	info, err := out.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0 && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
+	return os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb" && term.IsTerminal(int(out.Fd()))
+}
+
+type palette struct {
+	cyan, yellow, green, red, reset string
+}
+
+func colors(enabled bool) palette {
+	if !enabled {
+		return palette{}
+	}
+	return palette{"\033[1;36m", "\033[1;33m", "\033[32m", "\033[31m", "\033[0m"}
+}
+
+func (c palette) tcpLine(host, ports string) string {
+	color := c.green
+	if ports == "" {
+		color, ports = c.yellow, "ninguno confirmado"
+	}
+	return fmt.Sprintf("%s%s%s · TCP abiertos · %s%s%s", c.cyan, host, c.reset, color, ports, c.reset)
+}
+
+func (c palette) events(lines string) string {
+	if c.reset == "" || lines == "" {
+		return lines
+	}
+	var out strings.Builder
+	for line := range strings.Lines(lines) {
+		color := c.cyan
+		switch {
+		case strings.Contains(line, "HOST ERROR"), strings.Contains(line, " CLOSED "):
+			color = c.red
+		case strings.Contains(line, " OPENED "), strings.Contains(line, " INITIAL "), strings.Contains(line, " RECOVERED "):
+			color = c.green
+		}
+		fmt.Fprintln(&out, color+strings.TrimSuffix(line, "\n")+c.reset)
+	}
+	return out.String()
 }
 
 func printHelp(w io.Writer, color bool) {
-	var heading, flagColor, command, reset string
-	if color {
-		heading, flagColor, command, reset = "\033[1;36m", "\033[1;33m", "\033[32m", "\033[0m"
-	}
+	c := colors(color)
+	heading, flagColor, command, reset := c.cyan, c.yellow, c.green, c.reset
 	f := optionFlags(&options{})
 	group := func(title, keys string) {
 		fmt.Fprintf(w, "\n%s%s%s\n", heading, title, reset)
@@ -142,12 +183,14 @@ func printHelp(w io.Writer, color bool) {
 	}
 	fmt.Fprintf(w, "%sportmon%s  Linux TCP/UDP monitor  ·  UTC\n", heading, reset)
 	fmt.Fprintln(w, "Check remote TCP ports without signing in. Use an IP or extract IPv4 and IPv6 from text files.")
+	fmt.Fprintln(w, "A full round takes about 27 minutes per group of up to five hosts. Only open TCP ports are listed.")
 	fmt.Fprintln(w, "Use local or SSH to track all Linux TCP listeners and unconnected UDP sockets across reboots.")
 	fmt.Fprintf(w, "\n%sUsage%s\n", heading, reset)
 	fmt.Fprintf(w, "  %s./portmon <local|IP|file> [options]%s\n", command, reset)
 	fmt.Fprintf(w, "  %s./portmon -s%s\n", command, reset)
-	group("Monitoring", "lcteod")
-	group("SSH inventory (enabled by any of these options)", "upiwk")
+	group("Monitoring", "lpcteod")
+	group("SSH inventory (enabled by any of these options)", "uiwk")
+	fmt.Fprintln(w, "  In SSH mode, -p sets the SSH server port (default 22).")
 	fmt.Fprintln(w, "  For an encrypted key, run ssh-add ~/.ssh/id_ed25519 and omit -i.")
 	fmt.Fprintln(w, "  All SSH logins verify the server key in known_hosts.")
 	group("Other", "sh")
@@ -156,7 +199,7 @@ func printHelp(w io.Writer, color bool) {
 		"./portmon acceso.log -l",
 		"./portmon ~/ips-lab",
 		"./portmon ~/ips-lab -o",
-		"./portmon ips.txt -c 22,80,443 -o",
+		"./portmon ips.txt -p 22,80,443 -o",
 		"./portmon local -e 1s",
 		"./portmon 192.168.1.10 -u admin",
 		"./portmon 192.168.1.10 -u admin -w -o",

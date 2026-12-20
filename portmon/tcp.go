@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
+
+const tcpPortCount = 65535
 
 // Una conexión aceptada o rechazada confirma el estado del puerto. Un
 // timeout no permite distinguir un filtro de un equipo fuera de servicio.
@@ -18,45 +22,79 @@ type tcpSnapshot struct {
 }
 
 type tcpMonitor struct {
-	ports []string
-	slots chan struct{}
-	dial  func(context.Context, string, string) (net.Conn, error)
+	ports  []string
+	slots  chan struct{}
+	dial   func(context.Context, string, string) (net.Conn, error)
+	onOpen func(host, port string)
 }
 
 func newTCPMonitor(ports []string) *tcpMonitor {
 	if len(ports) == 0 {
-		ports = defaultTCPPorts
+		ports = make([]string, tcpPortCount)
+		for i := range ports {
+			ports[i] = strconv.Itoa(i + 1)
+		}
 	}
 	dialer := &net.Dialer{Timeout: time.Second}
-	return &tcpMonitor{ports: ports, slots: make(chan struct{}, 16), dial: dialer.DialContext}
+	return &tcpMonitor{ports: ports, slots: make(chan struct{}, 5), dial: dialer.DialContext}
 }
 
 func (m *tcpMonitor) read(ctx context.Context, host string) (sample, error) {
-	// Una conexión por equipo a la vez, con un límite común para todo el archivo.
+	// Repartir la carga durante el intervalo habitual de 30 minutos.
 	select {
 	case m.slots <- struct{}{}:
 		defer func() { <-m.slots }()
 	case <-ctx.Done():
 		return sample{}, ctx.Err()
 	}
-	s := &tcpSnapshot{Known: make(map[string]bool)}
+	const (
+		unknown = iota
+		open
+		closed
+	)
+	states := make([]byte, len(m.ports))
+	var wg sync.WaitGroup
+	var first sync.Once
 	var firstErr error
-	for _, port := range m.ports {
-		if err := ctx.Err(); err != nil {
-			return sample{}, err
-		}
-		conn, err := m.dial(ctx, "tcp", net.JoinHostPort(host, port))
-		switch {
-		case err == nil:
-			conn.Close()
-			s.Known[port] = true
-		case errors.Is(err, syscall.ECONNREFUSED):
-			s.Known[port] = false
-		default:
-			if firstErr == nil {
-				firstErr = err
+	pace := time.NewTicker(25 * time.Millisecond)
+	defer pace.Stop()
+	for i, port := range m.ports {
+		if i > 0 {
+			select {
+			case <-pace.C:
+			case <-ctx.Done():
 			}
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Go(func() {
+			conn, err := m.dial(ctx, "tcp", net.JoinHostPort(host, port))
+			switch {
+			case err == nil:
+				conn.Close()
+				states[i] = open
+				if m.onOpen != nil && ctx.Err() == nil {
+					m.onOpen(host, port)
+				}
+			case errors.Is(err, syscall.ECONNREFUSED):
+				states[i] = closed
+			default:
+				first.Do(func() { firstErr = err })
+			}
+		})
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return sample{}, err
+	}
+	// Mantener el orden numérico aunque las conexiones terminen en otro orden.
+	s := &tcpSnapshot{Known: make(map[string]bool)}
+	for i, port := range m.ports {
+		if states[i] == unknown {
 			s.Unconfirmed = append(s.Unconfirmed, port)
+		} else {
+			s.Known[port] = states[i] == open
 		}
 	}
 	if len(s.Known) == 0 {
@@ -72,12 +110,5 @@ func (m *tcpMonitor) summary(s *tcpSnapshot) string {
 			open = append(open, port)
 		}
 	}
-	if len(open) == 0 {
-		open = []string{"ninguno"}
-	}
-	msg := "TCP abiertos · " + strings.Join(open, ",")
-	if len(s.Unconfirmed) > 0 {
-		msg += " · sin confirmar · " + strings.Join(s.Unconfirmed, ",")
-	}
-	return msg
+	return strings.Join(open, ",")
 }

@@ -141,9 +141,6 @@ func (h *history) updateTCP(host string, s *tcpSnapshot, event func(string, ...a
 		}
 		event("TCP %s %s", net.JoinHostPort(host, port), kind)
 	}
-	if !slices.Equal(prev.Unconfirmed, s.Unconfirmed) {
-		event("HOST TCP unconfirmed=[%s]", strings.Join(s.Unconfirmed, ","))
-	}
 	// Conservar el último valor confirmado solo para puertos aún monitoreados.
 	h.TCP = &tcpSnapshot{Known: maps.Clone(s.Known), Unconfirmed: s.Unconfirmed}
 	for _, port := range s.Unconfirmed {
@@ -194,7 +191,7 @@ func openStore(prefix string) (*store, error) {
 	return db, nil
 }
 
-func (db *store) record(o observation) error {
+func (db *store) record(o observation) (string, error) {
 	h := db.hosts[o.host]
 	if h == nil {
 		h = &history{}
@@ -203,18 +200,17 @@ func (db *store) record(o observation) error {
 	lines := h.update(o)
 	if lines != "" {
 		if _, err := db.log.WriteString(lines); err != nil {
-			return err
+			return "", err
 		}
 		if err := db.log.Sync(); err != nil {
-			return err
+			return "", err
 		}
-		fmt.Print(lines)
 	}
 	// Evitar una reescritura por segundo cuando no hay cambios.
 	if lines != "" || time.Since(db.saved) >= time.Minute {
-		return db.save()
+		return lines, db.save()
 	}
-	return nil
+	return lines, nil
 }
 
 func (db *store) save() error {

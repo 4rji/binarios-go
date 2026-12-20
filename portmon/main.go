@@ -11,12 +11,12 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/term"
 )
 
 //go:embed portmon.service
@@ -75,7 +75,7 @@ func run(ctx context.Context, o options) error {
 	for _, host := range hosts {
 		ip, _ := netip.ParseAddr(host)
 		if len(o.tcpPorts) > 0 && ip.IsValid() {
-			// -c también permite comprobar una IP de la propia máquina.
+			// -p también permite comprobar una IP de la propia máquina.
 			delete(local, host)
 		} else if ip.IsLoopback() {
 			local[host] = true
@@ -118,12 +118,24 @@ func run(ctx context.Context, o options) error {
 		return err
 	}
 	defer db.log.Close()
-	fmt.Fprintf(os.Stderr, "portmon · %d equipo(s) · UTC · %s · %s\n", len(hosts), db.log.Name(), db.path)
+	status, output := colors(useColor(os.Stderr)), colors(useColor(os.Stdout))
+	fmt.Fprintf(os.Stderr, "%sportmon%s · %d equipo(s) · UTC · %s · %s\n", status.cyan, status.reset, len(hosts), db.log.Name(), db.path)
 	if tcp != nil {
-		fmt.Fprintf(os.Stderr, "Puertos TCP · %s\n", strings.Join(tcp.ports, ","))
+		unit := "puertos"
+		if len(tcp.ports) == 1 {
+			unit = "puerto"
+		}
+		fmt.Fprintf(os.Stderr, "TCP · %s%d%s %s por equipo\n", status.cyan, len(tcp.ports), status.reset, unit)
+		// Una ronda completa tarda varios minutos. En terminal, anunciar los
+		// puertos que aceptan la conexión sin esperar al resumen definitivo.
+		if len(tcp.ports) == tcpPortCount && term.IsTerminal(int(os.Stderr.Fd())) {
+			tcp.onOpen = func(host, port string) {
+				fmt.Fprintf(os.Stderr, "%s%s%s · TCP abierto · %s%s%s\n", status.cyan, host, status.reset, status.green, port, status.reset)
+			}
+		}
 	}
 	if !o.once {
-		fmt.Fprintf(os.Stderr, "Intervalo %s · Ctrl+C para terminar\n", o.interval)
+		fmt.Fprintf(os.Stderr, "Intervalo %s%s%s · Ctrl+C para terminar\n", status.yellow, o.interval, status.reset)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	updates := make(chan observation)
@@ -154,21 +166,33 @@ func run(ctx context.Context, o options) error {
 	}
 	go func() { wg.Wait(); close(updates) }()
 	failures := 0
-	reported := make(map[string]bool)
+	reported := make(map[string]string)
 	for item := range updates {
-		if err = db.record(item); err != nil {
+		lines, err := db.record(item)
+		if err != nil {
 			return err
 		}
 		h := db.hosts[item.host]
 		if h.FailedAt != nil && (o.once || errors.Is(item.err, errPasswordAuth)) {
 			failures++
 		}
-		if o.once || (tcp != nil && !local[item.host] && !reported[item.host]) {
-			reported[item.host] = true
+		if tcp != nil && !local[item.host] {
+			var summary string
+			if item.err != nil {
+				summary = output.red + item.host + " · sin respuesta TCP" + output.reset
+			} else {
+				summary = output.tcpLine(item.host, tcp.summary(item.data.TCP))
+			}
+			if reported[item.host] != summary {
+				fmt.Println(summary)
+				reported[item.host] = summary
+			}
+			continue
+		}
+		fmt.Print(output.events(lines))
+		if o.once {
 			if h.FailedAt != nil {
 				fmt.Fprintf(os.Stderr, "%s · %q\n", item.host, h.Failure)
-			} else if item.data.TCP != nil {
-				fmt.Fprintf(os.Stderr, "%s · %s\n", item.host, tcp.summary(item.data.TCP))
 			} else {
 				fmt.Fprintf(os.Stderr, "%s · %d sockets · %.2fs desde el arranque\n", item.host, len(h.Since), h.End)
 			}
@@ -182,9 +206,11 @@ func run(ctx context.Context, o options) error {
 				continue
 			}
 			s, readErr := localSample()
-			if err = db.record(observation{host, time.Now().UTC(), s, readErr}); err != nil {
+			lines, err := db.record(observation{host, time.Now().UTC(), s, readErr})
+			if err != nil {
 				return err
 			}
+			fmt.Print(output.events(lines))
 		}
 	}
 	if err = db.save(); err != nil {
