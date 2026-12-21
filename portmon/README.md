@@ -55,6 +55,26 @@ El JSON guarda `tcp` y `udp` por separado y admite historiales anteriores que so
 
 El destino `local` y las IP de la propia máquina usan el inventario de Linux. Con `-p` también podés comprobar una IP propia por red. Al pasar de inventario a comprobación de red o viceversa, la primera lectura válida inicia una nueva comparación en el mismo historial.
 
+### Ver el avance mientras corre
+
+Durante las comprobaciones de red, la terminal muestra un resumen cada 30 segundos aunque no aparezcan puertos abiertos. Podés usar estas teclas sin pulsar Enter.
+
+| Tecla | Qué muestra |
+|---|---|
+| `Espacio` | El resumen en ese momento. |
+| `d` | El avance por IP, el tiempo transcurrido y una estimación de lo que falta. |
+| `v` | Activa el detalle automático cada 10 segundos. Volvé a pulsar `v` para regresar al resumen cada 30 segundos. |
+
+```text
+23:42:30 UTC · Escaneando · 2/2 equipos activos · 180000/262140 (68.7%)
+  10.0.0.1 · 90000/131070 (68.7%) · lleva 18m45s · restante ~8m33s
+  10.0.0.2 · 90000/131070 (68.7%) · lleva 18m45s · restante ~8m33s
+```
+
+El porcentaje corresponde a los equipos activos. TCP y UDP cuentan por separado, incluso cuando vence la espera. Si una IP lleva cinco segundos sin avanzar, el estado indica cuánto tiempo pasó desde la última actualización. Entre rondas aparece `En espera`.
+
+El estado se muestra en la terminal por `stderr`. Los atajos requieren una entrada interactiva. La opción `-d` sigue indicando el directorio de salida.
+
 ## Cómo medir un reinicio
 
 Para observar los primeros segundos instalá el binario **en cada equipo Linux**. Elegí `portmon` en `goinst` (opción 31). El instalador copia el ejecutable a `/opt/4rji/bin/portmon`. La activación del servicio es opcional.

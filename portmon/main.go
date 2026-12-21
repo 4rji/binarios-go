@@ -72,6 +72,7 @@ func run(ctx context.Context, o options) error {
 	remotes := make(map[string]*remote)
 	var cfg *ssh.ClientConfig
 	var checks *networkMonitor
+	networkHosts := 0
 	var hasUDP bool
 	for _, host := range hosts {
 		ip, _ := netip.ParseAddr(host)
@@ -91,6 +92,7 @@ func run(ctx context.Context, o options) error {
 			if checks == nil {
 				checks = newNetworkMonitor(o.ports)
 			}
+			networkHosts++
 			hasUDP = hasUDP || monitorUDP(host)
 			continue
 		}
@@ -126,7 +128,7 @@ func run(ctx context.Context, o options) error {
 	defer db.log.Close()
 	status, output := colors(useColor(os.Stderr)), colors(useColor(os.Stdout))
 	updates := make(chan observation, 64)
-	showLive := false
+	var display scanDisplay
 	fmt.Fprintf(os.Stderr, "%sportmon%s · %d equipo(s) · UTC · %s · %s\n", status.cyan, status.reset, len(hosts), db.log.Name(), db.path)
 	if checks != nil {
 		unit := "puertos"
@@ -139,7 +141,10 @@ func run(ctx context.Context, o options) error {
 		}
 		fmt.Fprintf(os.Stderr, "%s · %s%d%s %s por equipo\n", protocols, status.cyan, len(checks.ports), status.reset, unit)
 		checks.updates = updates
-		showLive = len(checks.ports) == portCount && term.IsTerminal(int(os.Stderr.Fd()))
+		if term.IsTerminal(int(os.Stderr.Fd())) {
+			stop := display.start(os.Stdin, os.Stderr, status, networkHosts, o.interval)
+			defer stop()
+		}
 	}
 	if !o.once {
 		fmt.Fprintf(os.Stderr, "Intervalo %s%s%s · Ctrl+C para terminar\n", status.yellow, o.interval, status.reset)
@@ -173,22 +178,39 @@ func run(ctx context.Context, o options) error {
 	go func() { wg.Wait(); close(updates) }()
 	failures := 0
 	reported := make(map[string]string)
-	for item := range updates {
+	for {
+		var item observation
+		var ok bool
+		select {
+		case <-display.ticks:
+			display.refresh(time.Now())
+			continue
+		case item, ok = <-updates:
+		}
+		if !ok {
+			break
+		}
 		lines, err := db.record(item)
 		if err != nil {
 			return err
 		}
+		h := db.hosts[item.host]
 		if step := item.step; step != nil {
-			if showLive && step.state == open {
+			if display.ticks == nil {
+				continue
+			}
+			if step.total > 0 {
+				display.begin(item.host, h.Partial)
+			} else if len(checks.ports) == portCount && step.state == open {
 				fmt.Fprintf(os.Stderr, "%s%s%s · %s abierto · %s%s%s\n", status.cyan, item.host, status.reset, step.protocol, status.green, step.port, status.reset)
 			}
 			continue
 		}
-		h := db.hosts[item.host]
 		if h.FailedAt != nil && (o.once || errors.Is(item.err, errPasswordAuth)) {
 			failures++
 		}
 		if checks != nil && !local[item.host] {
+			delete(display.active, item.host)
 			var summary string
 			if item.err != nil {
 				summary = output.red + item.host + " · sin respuesta concluyente" + output.reset
