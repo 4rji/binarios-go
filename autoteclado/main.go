@@ -4,10 +4,10 @@
 // Sin flags:   abre una "ventana" falsa dentro de la terminal y "teclea" dentro
 //
 //	un script de Python de ejemplo (escaneo de red con nmap) en ráfagas de 10
-//	caracteres con pausas de 20 segundos; mueve el ratón real en cada pausa y
-//	repite el script en bucle. No toca el teclado real ni necesita permisos de
-//	accesibilidad para el tecleo. Ctrl+C sale limpio sin guardar nada: usa el
-//	buffer de pantalla alternativo, así que al salir la terminal queda igual.
+//	caracteres con pausas de 20 segundos y repite el script en bucle. Aparte,
+//	cada minuto mueve el ratón real 0,5 cm (-m y -cm lo cambian). No toca
+//	el teclado real ni necesita permisos de accesibilidad para el tecleo.
+//	Ctrl+C sale limpio sin guardar nada: usa el buffer de pantalla alternativo, así que al salir la terminal queda igual.
 //
 // Con -f FILE: teclea únicamente el contenido de FILE con el teclado real y
 //
@@ -42,6 +42,8 @@ func main() {
 	startSeconds := flag.Int("t", 3, "`segundos` de espera antes de empezar; tiempo para enfocar la ventana (con -f o -p)")
 	minMs := flag.Int("min", 45, "pausa mínima entre teclas en `ms`; menor pausa = más velocidad")
 	maxMs := flag.Int("max", 500, "pausa máxima entre teclas en `ms`; debe ser mayor o igual que -min")
+	mouseSeconds := flag.Int("m", defaultMouseSeconds, "`segundos` entre movimientos del ratón en la ventana falsa; 0 lo desactiva")
+	mouseCm := flag.Float64("cm", defaultMouseCm, "distancia de cada movimiento del ratón en `centímetros`, aproximada")
 	rapidLevels := registerRapidFlags(flag.CommandLine)
 	flag.Usage = printUsage
 	flag.Parse()
@@ -52,6 +54,14 @@ func main() {
 	}
 	if *startSeconds < 0 {
 		printError("-t debe ser 0 o más segundos de espera antes de empezar")
+		os.Exit(2)
+	}
+	if *mouseSeconds < 0 {
+		printError("-m debe ser 0 (sin ratón) o más segundos entre movimientos")
+		os.Exit(2)
+	}
+	if !(*mouseCm > 0 && *mouseCm <= maxMouseCm) {
+		printError("-cm debe ser mayor que 0 y como máximo %g centímetros", maxMouseCm)
 		os.Exit(2)
 	}
 	speed, err := resolveSpeed(flag.CommandLine, *minMs, *maxMs, *rapidLevels, *clipboard)
@@ -94,7 +104,7 @@ func main() {
 
 	// Por defecto: ventana falsa que "teclea" un script de Python en bucle y
 	// mueve el ratón. Ctrl+C sale limpio sin guardar nada.
-	fakeWindow(*minMs, *maxMs)
+	fakeWindow(*minMs, *maxMs, time.Duration(*mouseSeconds)*time.Second, *mouseCm)
 }
 
 func printUsage() {
@@ -104,7 +114,8 @@ func printUsage() {
 	fmt.Fprintf(out, "\n%s %s\n", style.paint(colorHeading, "Uso:"),
 		style.paint(colorGreen, os.Args[0]+" (-f archivo | -p) [-t segundos]"))
 	fmt.Fprintln(out, "     "+style.paint(colorGreen, "[-r | -r1 … -r9 | -min ms -max ms]"))
-	fmt.Fprintln(out, style.paint(colorDim, "Sin -f ni -p: abre la ventana falsa y mueve el ratón. Ctrl+C para salir."))
+	fmt.Fprintln(out, "     "+style.paint(colorGreen, os.Args[0]+" [-m segundos] [-cm centímetros]"))
+	fmt.Fprintln(out, style.paint(colorDim, "Sin -f ni -p: abre la ventana falsa y mueve un poco el ratón cada minuto. Ctrl+C para salir."))
 	fmt.Fprintln(out, "\n"+style.paint(colorHeading, "Opciones:"))
 	flag.VisitAll(func(f *flag.Flag) {
 		if f.Name == "r" || (len(f.Name) == 2 && f.Name[0] == 'r' && f.Name[1] >= '1' && f.Name[1] <= '9') {
@@ -201,18 +212,6 @@ func (k keyboardWriter) typeText(text string, pace func(time.Duration)) error {
 	return nil
 }
 
-// randomMouseMove mueve el ratón de forma suave a un punto aleatorio de la
-// pantalla.
-func randomMouseMove() {
-	w, h := robotgo.GetScreenSize()
-	if w <= 0 || h <= 0 {
-		return
-	}
-	x := rand.Intn(w)
-	y := rand.Intn(h)
-	robotgo.MoveSmooth(x, y, 0.5, 2.0)
-}
-
 // sleepRand duerme un tiempo aleatorio en el rango [minMs, maxMs] ms.
 func sleepRand(minMs, maxMs int) {
 	if maxMs <= minMs {
@@ -228,17 +227,19 @@ func sleepRand(minMs, maxMs int) {
 // Dibuja una ventana con caracteres de caja dentro de la propia terminal y
 // "teclea" dentro de ella un script de Python (de ejemplo: escaneo de red con
 // nmap). Teclea en ráfagas de 10 caracteres y luego hace una pausa de 20
-// segundos; durante cada pausa mueve el ratón real. Al terminar el script
-// vuelve a empezar en bucle. Usa el buffer de pantalla alternativo para que
-// Ctrl+C restaure la terminal tal como estaba (no guarda nada en el historial).
+// segundos. Al terminar el script vuelve a empezar en bucle. El ratón real se
+// mueve aparte, a su propio ritmo (ver mouse.go). Usa el buffer de pantalla
+// alternativo para que Ctrl+C restaure la terminal tal como estaba (no guarda
+// nada en el historial).
 
 const (
 	burstChars = 10               // caracteres por ráfaga antes de pausar
 	burstPause = 20 * time.Second // pausa entre ráfagas y entre repeticiones
 )
 
-// fakeWindow dibuja la ventana y teclea el script en bucle hasta Ctrl+C.
-func fakeWindow(minMs, maxMs int) {
+// fakeWindow dibuja la ventana y teclea el script en bucle hasta Ctrl+C. Si
+// mouseEvery es mayor que 0, mueve el ratón mouseCm centímetros con esa frecuencia.
+func fakeWindow(minMs, maxMs int, mouseEvery time.Duration, mouseCm float64) {
 	cols, rows := termSize()
 
 	winW := cols - 4
@@ -267,23 +268,32 @@ func fakeWindow(minMs, maxMs int) {
 	fmt.Print("\033[?1049h\033[?25l")
 	restore := func() { fmt.Print("\033[?25h\033[?1049l") }
 
+	// mu serializa todas las escrituras a la terminal, porque el contador de
+	// segundos corre en otra goroutine y no debe mezclarse con el tecleo.
+	var mu sync.Mutex
+
 	// Ctrl+C (o SIGTERM): restaura la terminal y sale sin guardar nada.
-	// os.Exit corta cualquier pausa en curso.
+	// os.Exit corta cualquier pausa en curso. Se queda con mu para que nadie
+	// escriba en la terminal ya restaurada.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-stop
+		mu.Lock()
 		restore()
 		os.Exit(0)
 	}()
 
-	drawFrame(left, top, winW, winH, "scan.py — nmap (Ctrl+C para salir)")
+	title := "scan.py — nmap (Ctrl+C para salir)"
+	if mouseEvery > 0 && !canMoveMouse() {
+		title = "Ratón sin permiso de Accesibilidad — " + title
+	}
+	mu.Lock()
+	drawFrame(left, top, winW, winH, title)
+	mu.Unlock()
 
 	move := func(r, c int) { fmt.Printf("\033[%d;%dH", r, c) }
 
-	// mu serializa todas las escrituras a la terminal, porque el contador de
-	// segundos corre en otra goroutine y no debe mezclarse con el tecleo.
-	var mu sync.Mutex
 	start := time.Now()
 
 	lines := make([]string, 0, contentH) // líneas ya terminadas, visibles
@@ -340,6 +350,10 @@ func fakeWindow(minMs, maxMs int) {
 		}
 	}()
 
+	if mouseEvery > 0 {
+		go newMouseNudger().run(mouseEvery, mouseCm)
+	}
+
 	script := pythonScript()
 	for { // repite el script en bucle
 		lines = lines[:0]
@@ -354,13 +368,11 @@ func fakeWindow(minMs, maxMs int) {
 			sleepRand(minMs, maxMs)
 			typed++
 			if typed%burstChars == 0 {
-				randomMouseMove()      // mueve el ratón real durante la pausa
 				time.Sleep(burstPause) // la interrumpe Ctrl+C vía os.Exit
 			}
 		}
 		// Pausa antes de reiniciar (si la última ráfaga no fue completa).
 		if typed%burstChars != 0 {
-			randomMouseMove()
 			time.Sleep(burstPause)
 		}
 	}

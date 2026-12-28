@@ -34,9 +34,15 @@ autoteclado -p
 ```sh
 # Por defecto: ventana falsa en la terminal que "teclea" un script de Python
 # (escaneo de red con nmap) en ráfagas de 10 caracteres con pausas de 20 s,
-# moviendo el ratón en cada pausa y repitiendo en bucle. Ctrl+C sale sin
+# repitiendo en bucle. Cada minuto mueve el ratón 0,5 cm. Ctrl+C sale sin
 # guardar nada.
 go run .
+
+# Mover el ratón 1 cm cada 30 segundos
+go run . -m 30 -cm 1
+
+# Ventana falsa sin tocar el ratón
+go run . -m 0
 
 # Teclear solo el contenido de un archivo con el teclado real y terminar
 go run . -f notas.txt -t 5
@@ -59,6 +65,8 @@ Flags:
 | `-r1`…`-r9` | —       | reduce la velocidad respecto a `-r` en pasos del 10 % |
 | `-min`  | `45`        | pausa mínima entre teclas, en **milisegundos**; menor pausa = más velocidad |
 | `-max`  | `500`       | pausa máxima entre teclas, en **milisegundos**; debe ser mayor o igual que `-min` |
+| `-m`    | `60`        | **segundos** entre movimientos del ratón en la ventana falsa; `0` lo desactiva |
+| `-cm`   | `0.5`       | distancia aproximada de cada movimiento del ratón, en **centímetros** (máximo 50) |
 
 La ayuda (`./autoteclado -h`) usa **cian** para títulos y opciones, y distingue
 los niveles más rápidos en **verde**, intermedios en **cian** y lentos en **amarillo**.
@@ -183,8 +191,13 @@ Sin flags dibuja una ventana con caracteres de caja dentro de la propia
 terminal y va "tecleando" dentro un script de Python de ejemplo:
 
 - Teclea en **ráfagas de 10 caracteres** y luego hace una **pausa de 20 s**.
-- En cada pausa **mueve el ratón real** a un punto aleatorio (esto sí usa
-  robotgo, así que en macOS necesita permiso de Accesibilidad para el ratón).
+- **Cada minuto mueve el ratón real 0,5 cm** en una dirección aleatoria, y al
+  minuto siguiente lo devuelve a su sitio. Si lo has movido tú, parte de la
+  nueva posición. Se ajusta con `-m` (segundos) y `-cm` (centímetros).
+- En macOS la distancia se calcula con el tamaño físico de la pantalla; en los
+  demás sistemas se suponen 96 ppp, así que es aproximada.
+- El ratón necesita permiso de Accesibilidad en macOS. Si falta, la barra de
+  título de la ventana lo avisa.
 - Al terminar el script **vuelve a empezar** en bucle.
 - En el borde inferior muestra un **contador de segundos** (`[ 42s ]`) que se
   actualiza cada segundo, incluso durante las pausas.
