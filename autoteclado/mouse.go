@@ -17,22 +17,16 @@ const (
 	// físico de la pantalla.
 	fallbackPixelsPerCm = 96 / 2.54
 	mouseStepPause      = 10 * time.Millisecond
-	// mouseTolerance absorbe redondeos del sistema al leer la posición.
-	mouseTolerance = 2
 )
 
-// mouseNudger mueve el ratón una distancia corta en una dirección aleatoria y,
-// en el siguiente turno, lo devuelve a su sitio para que no se vaya desplazando.
+// mouseNudger mueve el ratón una distancia corta en una dirección aleatoria y
+// lo devuelve inmediatamente a su sitio.
 // Las funciones se inyectan para poder probarlo sin mover el ratón real.
 type mouseNudger struct {
 	location func() (int, int)
 	move     func(x, y int)
 	sleep    func(time.Duration)
 	angle    func() float64
-
-	away             bool // el ratón sigue donde lo dejó el último movimiento
-	originX, originY int
-	restX, restY     int
 }
 
 func newMouseNudger() *mouseNudger {
@@ -52,28 +46,20 @@ func (m *mouseNudger) run(interval time.Duration, cm float64) {
 	}
 }
 
-// nudge desplaza el ratón distance píxeles, o lo devuelve al punto de partida
-// si nadie lo ha tocado desde el movimiento anterior.
+// nudge desplaza el ratón distance píxeles y lo devuelve enseguida a su sitio.
 func (m *mouseNudger) nudge(distance float64) {
 	x, y := m.location()
-	if m.away && near(x, y, m.restX, m.restY) {
-		m.glide(x, y, m.originX, m.originY)
-		m.away = false
-		return
-	}
-
 	angle := m.angle()
 	dx := int(math.Round(distance * math.Cos(angle)))
 	dy := int(math.Round(distance * math.Sin(angle)))
 	m.glide(x, y, x+dx, y+dy)
-	m.restX, m.restY = m.location()
-	if m.restX == x && m.restY == y {
+	awayX, awayY := m.location()
+	if awayX == x && awayY == y {
 		// Está pegado a un borde de la pantalla: prueba en sentido contrario.
 		m.glide(x, y, x-dx, y-dy)
-		m.restX, m.restY = m.location()
+		awayX, awayY = m.location()
 	}
-	m.originX, m.originY = x, y
-	m.away = true
+	m.glide(awayX, awayY, x, y)
 }
 
 // glide recorre el trayecto en línea recta, de píxel en píxel.
@@ -85,8 +71,4 @@ func (m *mouseNudger) glide(fromX, fromY, toX, toY int) {
 		m.move(fromX+int(math.Round(dx*t)), fromY+int(math.Round(dy*t)))
 		m.sleep(mouseStepPause)
 	}
-}
-
-func near(x1, y1, x2, y2 int) bool {
-	return math.Abs(float64(x1-x2)) <= mouseTolerance && math.Abs(float64(y1-y2)) <= mouseTolerance
 }

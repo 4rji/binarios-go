@@ -34,8 +34,8 @@ autoteclado -p
 ```sh
 # Por defecto: ventana falsa en la terminal que "teclea" un script de Python
 # (escaneo de red con nmap) en ráfagas de 10 caracteres con pausas de 20 s,
-# repitiendo en bucle. Cada minuto mueve el ratón 0,5 cm. Ctrl+C sale sin
-# guardar nada.
+# repitiendo en bucle. Cada minuto mueve el ratón 0,5 cm y lo
+# devuelve a su sitio. Ctrl+C sale sin guardar nada.
 go run .
 
 # Mover el ratón 1 cm cada 30 segundos
@@ -191,9 +191,8 @@ Sin flags dibuja una ventana con caracteres de caja dentro de la propia
 terminal y va "tecleando" dentro un script de Python de ejemplo:
 
 - Teclea en **ráfagas de 10 caracteres** y luego hace una **pausa de 20 s**.
-- **Cada minuto mueve el ratón real 0,5 cm** en una dirección aleatoria, y al
-  minuto siguiente lo devuelve a su sitio. Si lo has movido tú, parte de la
-  nueva posición. Se ajusta con `-m` (segundos) y `-cm` (centímetros).
+- **Cada minuto mueve el ratón real 0,5 cm** en una dirección aleatoria y lo
+  devuelve inmediatamente a su sitio. Se ajusta con `-m` (segundos) y `-cm` (centímetros).
 - En macOS la distancia se calcula con el tamaño físico de la pantalla; en los
   demás sistemas se suponen 96 ppp, así que es aproximada.
 - El ratón necesita permiso de Accesibilidad en macOS. Si falta, la barra de

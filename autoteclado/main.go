@@ -5,9 +5,10 @@
 //
 //	un script de Python de ejemplo (escaneo de red con nmap) en ráfagas de 10
 //	caracteres con pausas de 20 segundos y repite el script en bucle. Aparte,
-//	cada minuto mueve el ratón real 0,5 cm (-m y -cm lo cambian). No toca
-//	el teclado real ni necesita permisos de accesibilidad para el tecleo.
-//	Ctrl+C sale limpio sin guardar nada: usa el buffer de pantalla alternativo, así que al salir la terminal queda igual.
+//	cada minuto mueve el ratón real 0,5 cm y lo devuelve a su sitio (-m y -cm
+//	lo cambian). No toca el teclado real ni necesita permisos de accesibilidad
+//	para el tecleo. Ctrl+C sale limpio sin guardar nada: usa el buffer de
+//	pantalla alternativo, así que al salir la terminal queda igual.
 //
 // Con -f FILE: teclea únicamente el contenido de FILE con el teclado real y
 //
