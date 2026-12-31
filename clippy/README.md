@@ -18,7 +18,7 @@ A paperclip icon appears next to the clock.
 
 | Action | How |
 | --- | --- |
-| Open / close | Click the paperclip, or ⌥⌘V |
+| Open / close | Click the paperclip, or ⇧⌘V |
 | Menu (Settings, Open at Login, Quit) | Right-click the paperclip |
 | Copy an item | Click it |
 | New item | `+` or ⌘N |

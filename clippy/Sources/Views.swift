@@ -294,7 +294,7 @@ struct SettingsScreen: View {
             }
             Toggle("Close window after copying", isOn: $settings.closeAfterCopy)
             Toggle("Show content preview", isOn: $settings.showPreview)
-            Toggle("Open with ⌥⌘V from anywhere", isOn: $settings.globalShortcut)
+            Toggle("Open with ⇧⌘V from anywhere", isOn: $settings.globalShortcut)
 
             Divider()
 

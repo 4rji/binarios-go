@@ -138,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         guard settings.globalShortcut else { return }
         let id = EventHotKeyID(signature: OSType(0x434C_5059), id: 1) // "CLPY"
-        RegisterEventHotKey(UInt32(kVK_ANSI_V), UInt32(cmdKey | optionKey), id,
+        RegisterEventHotKey(UInt32(kVK_ANSI_V), UInt32(cmdKey | shiftKey), id,
                             GetApplicationEventTarget(), 0, &hotKey)
     }
 }
