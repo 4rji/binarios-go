@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.popover.performClose(nil)
         }
         popover.contentViewController = NSHostingController(rootView: root)
+        // Without a size before show(), AppKit positions the popover for an empty view and it overlaps the menu bar.
+        popover.contentSize = NSSize(width: 340, height: 460)
         popover.behavior = .transient
 
         installEditMenu()
