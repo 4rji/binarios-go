@@ -152,10 +152,10 @@ struct ListScreen: View {
                     .font(.caption.bold())
                     .foregroundStyle(.green)
             } else if ui.hoveredID == item.id {
-                Button { ui.edit(item) } label: { Image(systemName: "pencil") }
+                Button { ui.edit(item) } label: { Image(systemName: "pencil").font(.system(size: 17)) }
                     .buttonStyle(.borderless)
                     .help("Edit")
-                Button { ui.confirmDeleteID = item.id } label: { Image(systemName: "trash") }
+                Button { ui.confirmDeleteID = item.id } label: { Image(systemName: "trash").font(.system(size: 17)) }
                     .buttonStyle(.borderless)
                     .help("Delete")
             }

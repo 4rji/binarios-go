@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let store = Store()
     private let settings = AppSettings()
     private let ui = UIState()
@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Without a size before show(), AppKit positions the popover for an empty view and it overlaps the menu bar.
         popover.contentSize = NSSize(width: 340, height: 460)
         popover.behavior = .transient
+        popover.delegate = self
 
         installEditMenu()
         installHotKeyHandler()
@@ -83,6 +84,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async {
             if !self.popover.isShown { self.togglePopover() }
         }
+    }
+
+    /// Settings is not kept across closes; a half-written item in the editor is.
+    func popoverDidClose(_ notification: Notification) {
+        if ui.screen == .settings { ui.screen = .list }
     }
 
     func togglePopover() {
