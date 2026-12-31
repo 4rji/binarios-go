@@ -8,7 +8,8 @@ command -v swiftc >/dev/null || { echo "Run first: xcode-select --install" >&2; 
 
 APP=build/Clippy.app
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp AppIcon.icns "$APP/Contents/Resources/"
 
 swiftc -O -swift-version 5 \
     -target "$(uname -m)-apple-macos13.0" \
@@ -21,6 +22,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key><string>Clippy</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleIdentifier</key><string>local.clippy</string>
     <key>CFBundleName</key><string>Clippy</string>
     <key>CFBundlePackageType</key><string>APPL</string>
